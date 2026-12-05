@@ -56,6 +56,7 @@ import com.adialer.app.domain.PhoneValidator
 import com.adialer.app.domain.ScheduleStatus
 import com.adialer.app.scheduler.PendingIntentFactory
 import com.adialer.app.telephony.PlaceCallResult
+import com.adialer.app.ui.theme.ADialerTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -82,7 +83,7 @@ class CallDispatchActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         setContent {
-            MaterialTheme {
+            ADialerTheme {
                 // Lock swipe-back while shield is active so PENDING attempt is never stranded without alarms
                 BackHandler(enabled = !isTerminalOrBusy) {}
                 CallDispatchScreen(
