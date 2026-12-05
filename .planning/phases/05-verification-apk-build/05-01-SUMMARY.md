@@ -5,7 +5,7 @@
 
 ## Delivered
 - **Code & Manifest Polish:** Fixed `DefaultLocale`, `InlinedApi` (`ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED` gated at `SDK_INT >= 31`), `UseKtx` `.toUri()`, `res/xml/data_extraction_rules.xml`, and `mipmap-anydpi` monochrome adaptive icons.
-- **Sideload Documentation:** Added [README.md](file:///C:/Users/TestUser/Documents/GitHub/ADialer/README.md) with Android Studio / CLI build commands and the 10-second live test runbook.
+- **Sideload Documentation:** Added [README.md](../../../README.md) with Android Studio / CLI build commands and the 10-second live test runbook.
 
 ## Verification Evidence
 - `./gradlew :app:testDebugUnitTest --rerun-tasks`: **24/24 unit tests passed** (0 failures, 0 errors, 0 skipped):

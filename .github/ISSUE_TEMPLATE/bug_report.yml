@@ -1,0 +1,36 @@
+name: Bug report
+description: Report a scheduling, lockscreen, Dual-SIM, or OEM compatibility issue
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: input
+    id: device
+    attributes:
+      label: Device & Android Version
+      description: e.g., Samsung Galaxy M34 (SM-M346B), Android 17 / One UI
+      placeholder: Manufacturer / Model / Android Version
+    validations:
+      required: true
+  - type: dropdown
+    id: readiness
+    attributes:
+      label: Device Readiness Status
+      options:
+        - All Required + Recommended items green
+        - Required items green only
+        - Restricted Settings / battery prompt blocked
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: Schedule settings (N, interval, Dual-SIM, stop policy, screen locked/unlocked) and observed behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Masked Execution / Diagnostic Logs
+      description: Paste output from Execution Logs -> Copy Diagnostics (phone numbers are masked automatically).
+      render: text

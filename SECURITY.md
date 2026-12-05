@@ -2,20 +2,25 @@
 
 ## Supported Versions
 
-Use this section to tell people about which versions of your project are
-currently being supported with security updates.
+| Version | Supported |
+| ------- | --------- |
+| `1.0.x` | Yes       |
 
-| Version | Supported          |
-| ------- | ------------------ |
-| 5.1.x   | :white_check_mark: |
-| 5.0.x   | :x:                |
-| 4.0.x   | :white_check_mark: |
-| < 4.0   | :x:                |
+## Security & Privacy Guarantees
+
+ADialer is designed as an **offline-first** personal utility:
+
+- **No network access:** No `INTERNET` permission, no telemetry, no analytics, and no third-party cloud SDKs.
+- **No cloud backups:** `android:allowBackup="false"` prevents scheduled numbers and call attempt logs from syncing externally.
+- **Safety guards:** Emergency numbers (`PhoneNumberUtils.isEmergencyNumber`) are rejected prior to scheduling or dialing, and diagnostic exports in **Execution Logs -> Copy Diagnostics** mask phone numbers automatically.
+- **Trampoline-free & scoped IPC:** Internal `PendingIntent`s target explicit package-scoped components, alarms use `PendingIntent.FLAG_IMMUTABLE`, and unexported receivers protect internal state transitions.
 
 ## Reporting a Vulnerability
 
-Use this section to tell people how to report a vulnerability.
+Please do **not** open a public GitHub issue for security vulnerabilities.
 
-Tell them where to go, how often they can expect to get an update on a
-reported vulnerability, what to expect if the vulnerability is accepted or
-declined, etc.
+Instead, report security issues privately using GitHub Security Advisories:
+
+- <https://github.com/sanjan-github/ADialer/security/advisories/new>
+
+Include your Android version, device model/OEM, reproduction steps, and any masked diagnostic context. Reports are reviewed on a best-effort basis with updates provided once reproduced or patched.

@@ -1,5 +1,6 @@
 # Gradle & IDE
 .gradle/
+.kotlin/
 build/
 */build/
 local.properties
@@ -7,9 +8,15 @@ local.properties
 .idea/
 .DS_Store
 Thumbs.db
+
+# Binaries, keystores, dumps & logs
 *.apk
 *.aab
 *.jks
 *.keystore
+*.hprof
+*.log
+*.orig
 .cxx/
 captures/
+androidTest-results/

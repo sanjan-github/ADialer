@@ -1,7 +1,7 @@
 # Master Plan & CEO Review: ADialer v1.0
 
 **Project:** ADialer (Offline Native Android Scheduled Recurring Caller)
-**Workspace:** `c:\Users\TestUser\Documents\GitHub\ADialer`
+**Repository:** `sanjan-github/ADialer`
 **Mode:** `SELECTIVE EXPANSION` (D1)
 **Review Depth:** Implementation-ready (Revision 3 — post Round 2 Adversarial Verification)
 **Date:** 2026-12-05
@@ -33,13 +33,13 @@
 - **Direct Solution:** Combine `AlarmManager.setAlarmClock()` (using API 34–36+ `setPendingIntentCreatorBackgroundActivityStartMode`) + paired external `+2s` `DispatchWatchdogReceiver` (`setExactAndAllowWhileIdle` -> FSI fallback) -> lockscreen `CallDispatchActivity` (API 27/26 guarded lockscreen flags, 3s Cancel Shield, `SavedStateHandle` timer) -> foreground-launched `specialUse` `CallMonitorService` (`sawOffhook`, `15s` watchdog, atomic `DIALING -> EVALUATING` claim) + `PhoneStateFallbackReceiver` (`!isMonitoringAttempt`, no `>5s` gap) + `CallLogHelper` (`Calls._ID` deduplication) + Room `2.8.5` + Readiness Wizard.
 
 ### 0B. Reality Rows (Tier 1 & Tier 2)
-- `REALITY: premise-table pass Greenfield Android app (0 prior source files; local SDK android-37.0 & AGP 9.4.1 verified)` [PROJECT.md](file:///C:/Users/TestUser/Documents/GitHub/ADialer/.planning/PROJECT.md#L1-L45)
-- `REALITY: already-done pass Git repo initialized; GSD config, PROJECT.md, research/*, REQUIREMENTS.md, ROADMAP.md updated` [ROADMAP.md](file:///C:/Users/TestUser/Documents/GitHub/ADialer/.planning/ROADMAP.md#L1-L40)
-- `REALITY: surface-check pass All 14 v1 requirements mapped 1:1 across 5 phases (0 unmapped)` [REQUIREMENTS.md](file:///C:/Users/TestUser/Documents/GitHub/ADialer/.planning/REQUIREMENTS.md#L51-L73)
-- `REALITY: binding-decisions pass D1-D10 explicitly resolved by user via ask_question` [CEO-PLAN.md](file:///C:/Users/TestUser/Documents/GitHub/ADialer/.planning/CEO-PLAN.md#L17-L34)
-- `REALITY: numbers pass Verified local Gradle 9.6.0, AGP 9.4.1 (Kotlin 2.2.10), Compose BOM 2026.02.01, Material3 1.4.0, Room 2.8.5, Nav 2.10.2, KSP 2.3.15, Android SDK 37.0` [STACK.md](file:///C:/Users/TestUser/Documents/GitHub/ADialer/.planning/research/STACK.md#L1-L38)
-- `REALITY: deferred-asks pass Deferred items V2-1..V2-4 explicitly recorded in TODOS.md` [TODOS.md](file:///C:/Users/TestUser/Documents/GitHub/ADialer/TODOS.md#L1-L38)
-- `REALITY: pr-count pass Greenfield single-repo build across 5 sequential GSD phases` [ROADMAP.md](file:///C:/Users/TestUser/Documents/GitHub/ADialer/.planning/ROADMAP.md#L9-L17)
+- `REALITY: premise-table pass Greenfield Android app (0 prior source files; local SDK android-37.0 & AGP 9.4.1 verified)` [PROJECT.md](./PROJECT.md#L1-L45)
+- `REALITY: already-done pass Git repo initialized; GSD config, PROJECT.md, research/*, REQUIREMENTS.md, ROADMAP.md updated` [ROADMAP.md](./ROADMAP.md#L1-L40)
+- `REALITY: surface-check pass All 14 v1 requirements mapped 1:1 across 5 phases (0 unmapped)` [REQUIREMENTS.md](./REQUIREMENTS.md#L51-L73)
+- `REALITY: binding-decisions pass D1-D10 explicitly resolved by user via ask_question` [CEO-PLAN.md](./CEO-PLAN.md#L17-L34)
+- `REALITY: numbers pass Verified local Gradle 9.6.0, AGP 9.4.1 (Kotlin 2.2.10), Compose BOM 2026.02.01, Material3 1.4.0, Room 2.8.5, Nav 2.10.2, KSP 2.3.15, Android SDK 37.0` [STACK.md](./research/STACK.md#L1-L38)
+- `REALITY: deferred-asks pass Deferred items V2-1..V2-4 explicitly recorded in TODOS.md` [TODOS.md](../TODOS.md#L1-L38)
+- `REALITY: pr-count pass Greenfield single-repo build across 5 sequential GSD phases` [ROADMAP.md](./ROADMAP.md#L9-L17)
 
 ### 0C. Dream State Mapping
 ```text

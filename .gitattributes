@@ -1,0 +1,19 @@
+# Default line-ending normalization
+* text=auto eol=lf
+
+# Windows scripts must stay CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Unix wrapper must stay LF so Linux/macOS CI runners succeed
+gradlew text eol=lf
+
+# Binary assets
+*.jar binary
+*.png binary
+*.webp binary
+*.jpg binary
+*.apk binary
+*.aab binary
+*.jks binary
+*.keystore binary

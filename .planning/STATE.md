@@ -13,4 +13,4 @@ See: `.planning/PROJECT.md` (updated 2026-12-05)
 - **Phase 2:** Complete (`f54663c`) — `AlarmScheduler`, Creator BAL opt-in, Watchdog, `CallDispatchActivity`, Dual-SIM `CallPlacer`, `BootAndPackageReceiver`.
 - **Phase 3:** Complete (`6592e3f`) — `CallMonitorService` (`specialUse`), `CallLogHelper`, `PhoneStateFallbackReceiver`, `ShadeActionReceiver`, concurrency race tests.
 - **Phase 4:** Complete (`de7962f`) — Material 3 Expressive UI, `ScheduleEditorSheet`, `ReadinessScreen`, 2-tab `ExecutionLogScreen`.
-- **Phase 5:** Complete — 24/24 JVM unit tests, `compileDebugAndroidTestKotlin`, `lintDebug`, signed `app-debug.apk` & `app-release.apk`, and [README.md](file:///C:/Users/TestUser/Documents/GitHub/ADialer/README.md) runbook.
+- **Phase 5:** Complete (`2f43a4e`, `84ea732`) — 24/24 JVM unit tests, 1/1 `ADialerDatabaseTest` on physical `SM-M346B` (Android 17), `lintDebug`, signed `app-debug.apk` & `app-release.apk`, and [README.md](../README.md) runbook.
