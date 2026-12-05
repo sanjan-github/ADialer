@@ -70,6 +70,7 @@ import kotlinx.coroutines.delay
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -579,7 +580,7 @@ private fun formatCountdown(millis: Long): String {
     val secs = totalSec % 60L
     return when {
         hours > 0 -> "${hours}h ${mins}m ${secs}s"
-        mins > 0 -> String.format("%02d:%02d", mins, secs)
+        mins > 0 -> String.format(Locale.US, "%02d:%02d", mins, secs)
         else -> "${secs}s"
     }
 }

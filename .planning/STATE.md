@@ -5,11 +5,12 @@
 See: `.planning/PROJECT.md` (updated 2026-12-05)
 
 **Core value:** Reliably trigger scheduled recurring carrier phone calls with a 3-second Cancel Shield across modern Android lockscreens and OEM restrictions.
-**Current focus:** Phase 4 — Material 3 Expressive UI & Device Readiness
+**Current focus:** v1.0 Implementation Complete — ready for Android Studio build & phone sideload testing.
 
 ## Current Position
 
-- **Phase 1:** Complete (`3d3c2be`).
-- **Phase 2:** Complete (`f54663c`).
-- **Phase 3:** Complete (`CallMonitorService`, `CallLogHelper`, `PhoneStateFallbackReceiver`, `ShadeActionReceiver`, `ConcurrencyAndEngineTest` green).
-- **Phase 4:** In progress (M3 Expressive theme, Dashboard, Editor Sheet, 10s quick trigger, Readiness Checklist, 2-tab Execution & Diagnostic Log).
+- **Phase 1:** Complete (`3d3c2be`) — Build scaffold, Room `2.8.5` schema, pure-Kotlin domain.
+- **Phase 2:** Complete (`f54663c`) — `AlarmScheduler`, Creator BAL opt-in, Watchdog, `CallDispatchActivity`, Dual-SIM `CallPlacer`, `BootAndPackageReceiver`.
+- **Phase 3:** Complete (`6592e3f`) — `CallMonitorService` (`specialUse`), `CallLogHelper`, `PhoneStateFallbackReceiver`, `ShadeActionReceiver`, concurrency race tests.
+- **Phase 4:** Complete (`de7962f`) — Material 3 Expressive UI, `ScheduleEditorSheet`, `ReadinessScreen`, 2-tab `ExecutionLogScreen`.
+- **Phase 5:** Complete — 24/24 JVM unit tests, `compileDebugAndroidTestKotlin`, `lintDebug`, signed `app-debug.apk` & `app-release.apk`, and [README.md](file:///C:/Users/TestUser/Documents/GitHub/ADialer/README.md) runbook.

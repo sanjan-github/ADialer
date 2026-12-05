@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import androidx.core.net.toUri
 import com.adialer.app.ui.CallDispatchActivity
 import com.adialer.app.ui.MainActivity
 
@@ -40,7 +41,7 @@ object PendingIntentFactory {
         ((scheduleId % 100_000_000L).toInt() * 10) + kindOffset
 
     fun scheduleUri(scheduleId: Long, kindName: String): Uri =
-        Uri.parse("adialer://schedule/$scheduleId/$kindName")
+        "adialer://schedule/$scheduleId/$kindName".toUri()
 
     fun createDispatchActivityPendingIntent(
         context: Context,

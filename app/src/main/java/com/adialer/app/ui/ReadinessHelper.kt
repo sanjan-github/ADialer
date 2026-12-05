@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 
 enum class CheckActionKind {
     RUNTIME_PERMISSION,
@@ -169,7 +170,7 @@ object ReadinessHelper {
 
     @SuppressLint("BatteryLife")
     fun openSettingsFor(context: Context, actionKind: CheckActionKind) {
-        val pkgUri = Uri.parse("package:${context.packageName}")
+        val pkgUri = "package:${context.packageName}".toUri()
         val intent = when (actionKind) {
             CheckActionKind.RUNTIME_PERMISSION -> appDetailsIntent(pkgUri)
             CheckActionKind.EXACT_ALARM_SETTINGS -> {
@@ -204,7 +205,7 @@ object ReadinessHelper {
     }
 
     fun openAppDetailsSettings(context: Context) {
-        val intent = appDetailsIntent(Uri.parse("package:${context.packageName}"))
+        val intent = appDetailsIntent("package:${context.packageName}".toUri())
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         runCatching { context.startActivity(intent) }
     }

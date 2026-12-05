@@ -52,20 +52,20 @@ Deferred to `TODOS.md` for future milestones:
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| ENG-01 | Phase 1 | Pending |
-| ENG-02 | Phase 1 | Pending |
-| SCHED-01 | Phase 1 | Pending |
-| ENG-03 | Phase 2 | Pending |
-| CALL-01 | Phase 2 | Pending |
-| CALL-02 | Phase 2 | Pending |
-| CALL-03 | Phase 3 | Pending |
-| CTRL-01 | Phase 3 | Pending |
-| SCHED-02 | Phase 4 | Pending |
-| SCHED-03 | Phase 4 | Pending |
-| SCHED-04 | Phase 4 | Pending |
-| UI-01 | Phase 4 | Pending |
-| UI-02 | Phase 4 | Pending |
-| UI-03 | Phase 4 | Pending |
+| ENG-01 | Phase 1 | Implemented (Host Verified) |
+| ENG-02 | Phase 1 | Implemented (Host Verified) |
+| SCHED-01 | Phase 1 | Implemented (Host Verified) |
+| ENG-03 | Phase 2 | Implemented (Host Verified) |
+| CALL-01 | Phase 2 | Implemented (Host Verified) |
+| CALL-02 | Phase 2 | Implemented (Host Verified) |
+| CALL-03 | Phase 3 | Implemented (Host Verified) |
+| CTRL-01 | Phase 3 | Implemented (Host Verified) |
+| SCHED-02 | Phase 4 | Implemented (Host Verified) |
+| SCHED-03 | Phase 4 | Implemented (Host Verified) |
+| SCHED-04 | Phase 4 | Implemented (Host Verified) |
+| UI-01 | Phase 4 | Implemented (Host Verified) |
+| UI-02 | Phase 4 | Implemented (Host Verified) |
+| UI-03 | Phase 4 | Implemented (Host Verified) |
 
 **Coverage:**
 - v1 requirements: 14 total
