@@ -1,0 +1,74 @@
+package com.adialer.app.domain
+
+enum class ScheduleStatus {
+    ACTIVE,
+    PAUSED,
+    ATTENTION_NEEDED,
+    COMPLETED_ALL,
+    COMPLETED_ANSWERED,
+    CANCELLED;
+
+    val isTerminal: Boolean
+        get() = this == COMPLETED_ALL || this == COMPLETED_ANSWERED || this == CANCELLED
+}
+
+enum class CallAttemptOutcome {
+    PENDING,
+    DIALING,
+    EVALUATING,
+    ANSWERED_LIKELY,
+    UNANSWERED_OR_BUSY,
+    UNKNOWN_CALL_LOG,
+    SKIPPED,
+    CANCELLED_BY_USER,
+    FAILED_BUSY_LINE,
+    FAILED_TELECOM,
+    FAILED_PERMISSION;
+
+    val isTerminal: Boolean
+        get() = this != PENDING && this != DIALING && this != EVALUATING
+
+    val consumesAttemptSlot: Boolean
+        get() = when (this) {
+            ANSWERED_LIKELY,
+            UNANSWERED_OR_BUSY,
+            UNKNOWN_CALL_LOG,
+            SKIPPED,
+            FAILED_TELECOM,
+            FAILED_BUSY_LINE -> true
+            PENDING,
+            DIALING,
+            EVALUATING,
+            CANCELLED_BY_USER,
+            FAILED_PERMISSION -> false
+        }
+}
+
+enum class IntervalUnit(val shortLabel: String, val displayName: String, val unitMillis: Long) {
+    SECONDS("s", "Seconds", 1_000L),
+    MINUTES("m", "Minutes", 60_000L),
+    HOURS("h", "Hours", 3_600_000L),
+    DAYS("d", "Days", 86_400_000L)
+}
+
+data class ScheduleSnapshot(
+    val id: Long,
+    val startAtMillis: Long,
+    val nextTriggerAtMillis: Long?,
+    val zoneId: String,
+    val totalCalls: Int,
+    val completedCalls: Int,
+    val intervalMillis: Long,
+    val stopIfAnswered: Boolean,
+    val status: ScheduleStatus
+)
+
+data class CallAttemptSnapshot(
+    val id: Long,
+    val scheduleId: Long,
+    val attemptNumber: Int,
+    val scheduledAtMillis: Long,
+    val placedAtMillis: Long?,
+    val busyDeferralCount: Int,
+    val outcome: CallAttemptOutcome
+)
