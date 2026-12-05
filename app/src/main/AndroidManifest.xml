@@ -51,9 +51,30 @@
             android:taskAffinity=""
             android:turnScreenOn="true" />
 
+        <service
+            android:name=".telephony.CallMonitorService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Monitors active scheduled cellular call completion to trigger recurring follow-up calls" />
+        </service>
+
         <receiver
             android:name=".scheduler.DispatchWatchdogReceiver"
             android:exported="false" />
+
+        <receiver
+            android:name=".scheduler.ShadeActionReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".telephony.PhoneStateFallbackReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.PHONE_STATE" />
+            </intent-filter>
+        </receiver>
 
         <receiver
             android:name=".scheduler.BootAndPackageReceiver"

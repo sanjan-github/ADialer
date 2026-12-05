@@ -2,8 +2,11 @@ package com.adialer.app.scheduler
 
 import androidx.room.withTransaction
 import com.adialer.app.data.ADialerDatabase
+import com.adialer.app.data.CallAttemptDao
 import com.adialer.app.data.CallAttemptEntity
+import com.adialer.app.data.DiagnosticLogDao
 import com.adialer.app.data.DiagnosticLogEntity
+import com.adialer.app.data.ScheduleDao
 import com.adialer.app.data.ScheduleEntity
 import com.adialer.app.domain.BusyLineDecision
 import com.adialer.app.domain.CallAttemptOutcome
@@ -16,6 +19,10 @@ import com.adialer.app.domain.ScheduleStatus
 import com.adialer.app.domain.StartTimeValidation
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+
+interface TransactionRunner {
+    suspend fun <T> runInTransaction(block: suspend () -> T): T
+}
 
 data class CreateScheduleRequest(
     val contactName: String?,
@@ -42,14 +49,32 @@ sealed interface SaveScheduleResult {
  * Coordinates atomic Room transactions, AlarmManager triggers, and persistent countdown notifications.
  */
 class ScheduleEngine(
-    private val database: ADialerDatabase,
+    private val txRunner: TransactionRunner,
+    private val scheduleDao: ScheduleDao,
+    private val attemptDao: CallAttemptDao,
+    private val logDao: DiagnosticLogDao,
     private val clock: Clock,
     private val alarmGateway: AlarmGateway,
     private val notificationGateway: ScheduleNotificationGateway
 ) {
-    private val scheduleDao = database.scheduleDao()
-    private val attemptDao = database.callAttemptDao()
-    private val logDao = database.diagnosticLogDao()
+    constructor(
+        database: ADialerDatabase,
+        clock: Clock,
+        alarmGateway: AlarmGateway,
+        notificationGateway: ScheduleNotificationGateway
+    ) : this(
+        txRunner = object : TransactionRunner {
+            override suspend fun <T> runInTransaction(block: suspend () -> T): T =
+                database.withTransaction(block)
+        },
+        scheduleDao = database.scheduleDao(),
+        attemptDao = database.callAttemptDao(),
+        logDao = database.diagnosticLogDao(),
+        clock = clock,
+        alarmGateway = alarmGateway,
+        notificationGateway = notificationGateway
+    )
+
     private val bootMutex = Mutex()
 
     suspend fun createSchedule(request: CreateScheduleRequest): SaveScheduleResult {
@@ -90,7 +115,7 @@ class ScheduleEngine(
             updatedAtMillis = now
         )
 
-        val (scheduleId, attemptId) = database.withTransaction {
+        val (scheduleId, attemptId) = txRunner.runInTransaction {
             val id = scheduleDao.insert(entity)
             val attId = attemptDao.insert(
                 CallAttemptEntity(
@@ -171,7 +196,7 @@ class ScheduleEngine(
         )
 
         val nextAttemptNumber = (existing.completedCalls + 1).coerceAtMost(request.totalCalls)
-        val attemptId = database.withTransaction {
+        val attemptId = txRunner.runInTransaction {
             scheduleDao.update(updated)
             val pending = attemptDao.getPendingForSchedule(scheduleId)
             val aid = if (pending != null) {
@@ -219,8 +244,8 @@ class ScheduleEngine(
         alarmGateway.cancelScheduleAlarms(scheduleId)
         notificationGateway.cancelCountdown(scheduleId)
         notificationGateway.cancelWatchdogFsiAlert(scheduleId)
-        database.withTransaction {
-            val schedule = scheduleDao.getById(scheduleId) ?: return@withTransaction
+        txRunner.runInTransaction {
+            val schedule = scheduleDao.getById(scheduleId) ?: return@runInTransaction
             if (schedule.status == ScheduleStatus.ACTIVE) {
                 scheduleDao.updateStatus(scheduleId, ScheduleStatus.PAUSED, schedule.nextTriggerAtMillis, null, now)
                 logDao.appendAndTrim(
@@ -253,7 +278,7 @@ class ScheduleEngine(
         val nextAttemptNumber = (schedule.completedCalls + 1).coerceAtMost(schedule.totalCalls)
         val desiredTrigger = schedule.nextTriggerAtMillis?.takeIf { it > now + 1_000L } ?: (now + 2_000L)
 
-        val (updatedSchedule, attemptId) = database.withTransaction {
+        val (updatedSchedule, attemptId) = txRunner.runInTransaction {
             val existingPending = attemptDao.getPendingForSchedule(scheduleId)
             val aid = existingPending?.id ?: attemptDao.insert(
                 CallAttemptEntity(
@@ -296,8 +321,8 @@ class ScheduleEngine(
         alarmGateway.cancelScheduleAlarms(scheduleId)
         notificationGateway.cancelCountdown(scheduleId)
         notificationGateway.cancelWatchdogFsiAlert(scheduleId)
-        database.withTransaction {
-            val schedule = scheduleDao.getById(scheduleId) ?: return@withTransaction
+        txRunner.runInTransaction {
+            val schedule = scheduleDao.getById(scheduleId) ?: return@runInTransaction
             if (!schedule.status.isTerminal) {
                 attemptDao.cancelPendingForSchedule(scheduleId, now)
                 scheduleDao.updateStatus(scheduleId, ScheduleStatus.CANCELLED, null, null, now)
@@ -337,15 +362,15 @@ class ScheduleEngine(
         var nextAttemptIdToArm: Long? = null
         var nextAttemptNumberToArm: Int? = null
 
-        database.withTransaction {
-            val schedule = scheduleDao.getById(scheduleId) ?: return@withTransaction
-            if (schedule.status != ScheduleStatus.ACTIVE) return@withTransaction
+        txRunner.runInTransaction {
+            val schedule = scheduleDao.getById(scheduleId) ?: return@runInTransaction
+            if (schedule.status != ScheduleStatus.ACTIVE) return@runInTransaction
 
             val pending = if (attemptId != null && attemptId > 0L) {
                 attemptDao.getById(attemptId)
             } else {
                 attemptDao.getPendingForSchedule(scheduleId)
-            } ?: return@withTransaction
+            } ?: return@runInTransaction
 
             val marked = attemptDao.markPendingTerminal(
                 attemptId = pending.id,
@@ -353,7 +378,7 @@ class ScheduleEngine(
                 endedAtMillis = now,
                 errorDetail = "Skipped by user"
             )
-            if (marked != 1) return@withTransaction
+            if (marked != 1) return@runInTransaction
 
             val transition = ScheduleStateMachine.onAttemptTerminal(
                 schedule = schedule.toSnapshot(),
@@ -362,7 +387,7 @@ class ScheduleEngine(
                 endedAtMillis = now,
                 fallbackZoneId = clock.defaultZoneId(),
                 errorMessage = null
-            ) ?: return@withTransaction
+            ) ?: return@runInTransaction
 
             val updatedCount = scheduleDao.updateAfterAttemptIfActive(
                 scheduleId = scheduleId,
@@ -372,7 +397,7 @@ class ScheduleEngine(
                 lastError = transition.lastError,
                 updatedAtMillis = now
             )
-            if (updatedCount != 1) return@withTransaction
+            if (updatedCount != 1) return@runInTransaction
 
             logDao.appendAndTrim(
                 DiagnosticLogEntity(
@@ -436,11 +461,11 @@ class ScheduleEngine(
         var nextAttemptIdToArm: Long? = null
         var nextAttemptNumberToArm: Int? = null
 
-        database.withTransaction {
-            val schedule = scheduleDao.getById(scheduleId) ?: return@withTransaction
-            if (schedule.status != ScheduleStatus.ACTIVE) return@withTransaction
-            val attempt = attemptDao.getById(attemptId) ?: return@withTransaction
-            if (attempt.outcome != CallAttemptOutcome.PENDING) return@withTransaction
+        txRunner.runInTransaction {
+            val schedule = scheduleDao.getById(scheduleId) ?: return@runInTransaction
+            if (schedule.status != ScheduleStatus.ACTIVE) return@runInTransaction
+            val attempt = attemptDao.getById(attemptId) ?: return@runInTransaction
+            if (attempt.outcome != CallAttemptOutcome.PENDING) return@runInTransaction
 
             val decision = ScheduleStateMachine.evaluateBusyLine(attempt.busyDeferralCount, now)
             decisionResult = decision
@@ -488,7 +513,7 @@ class ScheduleEngine(
                         endedAtMillis = now,
                         fallbackZoneId = clock.defaultZoneId(),
                         errorMessage = "Line busy (max deferrals reached)"
-                    ) ?: return@withTransaction
+                    ) ?: return@runInTransaction
 
                     scheduleDao.updateAfterAttemptIfActive(
                         scheduleId = scheduleId,
@@ -560,9 +585,9 @@ class ScheduleEngine(
         val now = clock.nowMillis()
         alarmGateway.cancelDispatchAndWatchdog(scheduleId)
         notificationGateway.cancelWatchdogFsiAlert(scheduleId)
-        return database.withTransaction {
-            val schedule = scheduleDao.getById(scheduleId) ?: return@withTransaction false
-            if (schedule.status != ScheduleStatus.ACTIVE) return@withTransaction false
+        return txRunner.runInTransaction {
+            val schedule = scheduleDao.getById(scheduleId) ?: return@runInTransaction false
+            if (schedule.status != ScheduleStatus.ACTIVE) return@runInTransaction false
             val updated = attemptDao.claimForDialing(
                 attemptId = attemptId,
                 triggeredAtMillis = now,
@@ -589,7 +614,7 @@ class ScheduleEngine(
         alarmGateway.cancelScheduleAlarms(scheduleId)
         notificationGateway.cancelCountdown(scheduleId)
         notificationGateway.cancelWatchdogFsiAlert(scheduleId)
-        database.withTransaction {
+        txRunner.runInTransaction {
             if (attemptId != null) {
                 attemptDao.markPendingTerminal(
                     attemptId = attemptId,
@@ -647,8 +672,8 @@ class ScheduleEngine(
         var nextAttemptNumberToArm: Int? = null
         var resolvedScheduleId = 0L
 
-        database.withTransaction {
-            val attempt = attemptDao.getById(attemptId) ?: return@withTransaction
+        txRunner.runInTransaction {
+            val attempt = attemptDao.getById(attemptId) ?: return@runInTransaction
             resolvedScheduleId = attempt.scheduleId
             val updatedEval = attemptDao.finishEvaluation(
                 attemptId = attemptId,
@@ -658,9 +683,9 @@ class ScheduleEngine(
                 matchedCallLogId = matchedCallLogId,
                 errorDetail = errorDetail
             )
-            if (updatedEval != 1) return@withTransaction
+            if (updatedEval != 1) return@runInTransaction
 
-            val schedule = scheduleDao.getById(attempt.scheduleId) ?: return@withTransaction
+            val schedule = scheduleDao.getById(attempt.scheduleId) ?: return@runInTransaction
             val transition = ScheduleStateMachine.onAttemptTerminal(
                 schedule = schedule.toSnapshot(),
                 attemptNumber = attempt.attemptNumber,
@@ -668,7 +693,7 @@ class ScheduleEngine(
                 endedAtMillis = endedAtMillis,
                 fallbackZoneId = clock.defaultZoneId(),
                 errorMessage = errorDetail
-            ) ?: return@withTransaction
+            ) ?: return@runInTransaction
 
             val rowUpdated = scheduleDao.updateAfterAttemptIfActive(
                 scheduleId = schedule.id,
@@ -678,7 +703,7 @@ class ScheduleEngine(
                 lastError = transition.lastError,
                 updatedAtMillis = endedAtMillis
             )
-            if (rowUpdated != 1) return@withTransaction
+            if (rowUpdated != 1) return@runInTransaction
 
             val durSuffix = durationSeconds?.let { " (${it}s)" } ?: ""
             logDao.appendAndTrim(
