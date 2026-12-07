@@ -2,16 +2,19 @@ package com.adialer.app.ui
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.app.AlarmManager
 import android.app.NotificationManager
 import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 
@@ -114,6 +117,16 @@ object ReadinessHelper {
         }
 
         items += ReadinessCheckItem(
+            id = "send_sms",
+            title = "Send SMS Messages (SEND_SMS)",
+            description = "Optional permission required only when scheduling carrier SMS messages.",
+            isRequired = false,
+            isGranted = hasPermission(context, Manifest.permission.SEND_SMS),
+            runtimePermission = Manifest.permission.SEND_SMS,
+            actionKind = CheckActionKind.RUNTIME_PERMISSION
+        )
+
+        items += ReadinessCheckItem(
             id = "read_call_log",
             title = "Read Call Log",
             description = "Recommended for 'Stop early if answered' post-call duration detection.",
@@ -210,6 +223,18 @@ object ReadinessHelper {
         runCatching { context.startActivity(intent) }
     }
 
+    tailrec fun Context.findActivity(): Activity? = when (this) {
+        is Activity -> this
+        is ContextWrapper -> baseContext.findActivity()
+        else -> null
+    }
+
+    fun shouldGuideToRestrictedSettings(context: Context, permission: String): Boolean {
+        if (hasPermission(context, permission)) return false
+        val activity = context.findActivity() ?: return true
+        return !ActivityCompat.shouldShowRequestPermissionRationale(activity, permission)
+    }
+
     private fun appDetailsIntent(pkgUri: Uri): Intent =
         Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri)
 
@@ -235,7 +260,7 @@ object ReadinessHelper {
             else ->
                 "$manufacturer Background Reliability Tips" to listOf(
                     "Keep Alarms & reminders and Battery Unrestricted enabled.",
-                    "Use the 'Test in 10s' button while screen is locked to verify your device wakeup flow."
+                    "Enable Developer Mode in Settings to test your device wakeup flow with a 10s quick run."
                 )
         }
     }

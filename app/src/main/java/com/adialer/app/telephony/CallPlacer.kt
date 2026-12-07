@@ -94,7 +94,7 @@ class CallPlacer(private val context: Context) {
             return SimResolution.UseDefault
         }
         if (!hasReadPhoneStatePermission()) {
-            return SimResolution.BoundSimUnavailable("READ_PHONE_STATE missing for SIM selection")
+            return SimResolution.BoundSimUnavailable("Phone status permission missing for SIM selection")
         }
         val tm = telecomManager
             ?: return SimResolution.BoundSimUnavailable("TelecomManager unavailable")
@@ -104,7 +104,7 @@ class CallPlacer(private val context: Context) {
         val activeSubs = try {
             sm.activeSubscriptionInfoList.orEmpty()
         } catch (_: SecurityException) {
-            return SimResolution.BoundSimUnavailable("READ_PHONE_STATE denied while querying SIMs")
+            return SimResolution.BoundSimUnavailable("Phone status permission denied while querying SIMs")
         }
 
         val targetSub: SubscriptionInfo = when {

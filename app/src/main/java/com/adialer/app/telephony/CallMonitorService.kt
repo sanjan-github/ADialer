@@ -159,7 +159,7 @@ class CallMonitorService : Service() {
                     scheduleId,
                     attemptNumber,
                     "MONITOR",
-                    "READ_PHONE_STATE missing in CallMonitorService; relying on fallback/CallLog"
+                    "Phone state permission missing in monitor; relying on fallback call log check"
                 )
                 stopCleanly()
             }
@@ -340,7 +340,7 @@ class CallMonitorService : Service() {
                                     endedAtMillis = endedAt,
                                     durationSeconds = null,
                                     matchedCallLogId = null,
-                                    errorDetail = "READ_CALL_LOG permission missing"
+                                    errorDetail = "Call log permission missing"
                                 )
                             }
                         }

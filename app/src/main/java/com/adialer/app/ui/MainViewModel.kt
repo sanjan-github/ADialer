@@ -7,22 +7,32 @@ import android.provider.ContactsContract
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.adialer.app.ADialerApplication
+import com.adialer.app.data.AppSettings
 import com.adialer.app.data.AttemptHistoryRow
 import com.adialer.app.data.DiagnosticLogEntity
+import com.adialer.app.data.ScheduleEntity
 import com.adialer.app.data.ScheduleWithAttempts
+import com.adialer.app.data.ThemeMode
 import com.adialer.app.domain.CallAttemptOutcome
+import com.adialer.app.domain.IntervalUnit
+import com.adialer.app.domain.OutcomeDisplayFormatter
 import com.adialer.app.domain.PhoneValidationResult
 import com.adialer.app.domain.PhoneValidator
 import com.adialer.app.domain.ScheduleStatus
+import com.adialer.app.domain.ScheduleType
 import com.adialer.app.scheduler.CreateScheduleRequest
 import com.adialer.app.scheduler.SaveScheduleResult
 import com.adialer.app.telephony.SimSlotInfo
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -32,7 +42,7 @@ import java.time.format.DateTimeFormatter
 
 enum class DashboardFilter(val label: String) {
     ALL("All"),
-    DIALING("Dialing"),
+    IN_PROGRESS("In Progress"),
     WAITING("Waiting"),
     PAUSED("Paused"),
     ATTENTION_NEEDED("Attention Needed"),
@@ -41,9 +51,11 @@ enum class DashboardFilter(val label: String) {
 
 data class ScheduleUiState(
     val schedules: List<ScheduleWithAttempts> = emptyList(),
+    val lastSchedulableTask: ScheduleEntity? = null,
     val selectedFilter: DashboardFilter = DashboardFilter.ALL,
     val readiness: DeviceReadinessSnapshot? = null,
     val availableSims: List<SimSlotInfo> = emptyList(),
+    val settings: AppSettings = AppSettings(),
     val snackbarMessage: String? = null
 )
 
@@ -52,37 +64,61 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as ADialerApplication
     private val container = app.container
 
+    val settings: StateFlow<AppSettings> = container.settingsRepository.settings
+
     private val selectedFilterFlow = MutableStateFlow(DashboardFilter.ALL)
     private val readinessFlow = MutableStateFlow(ReadinessHelper.inspect(app))
     private val simsFlow = MutableStateFlow(container.callPlacer.getAvailableSims())
     private val snackbarFlow = MutableStateFlow<String?>(null)
 
+    private val includeTestsFlow = settings
+        .map { it.developerMode }
+        .distinctUntilChanged()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val allSchedulesFlow = includeTestsFlow.flatMapLatest { includeTests ->
+        container.database.scheduleDao().observeAllWithAttempts(includeTests = includeTests)
+    }
+
     val dashboardState: StateFlow<ScheduleUiState> = combine(
-        container.database.scheduleDao().observeAllWithAttempts(),
-        selectedFilterFlow,
-        readinessFlow,
-        simsFlow,
-        snackbarFlow
-    ) { allSchedules, filter, readiness, sims, snackbar ->
+        combine(allSchedulesFlow, selectedFilterFlow, readinessFlow) { a, b, c -> Triple(a, b, c) },
+        combine(simsFlow, settings, snackbarFlow) { a, b, c -> Triple(a, b, c) }
+    ) { (allSchedules, filter, readiness), (sims, currentSettings, snackbar) ->
         val filtered = when (filter) {
             DashboardFilter.ALL -> allSchedules
-            DashboardFilter.DIALING -> allSchedules.filter { item ->
+            DashboardFilter.IN_PROGRESS -> allSchedules.filter { item ->
                 item.schedule.status == ScheduleStatus.ACTIVE &&
-                    item.attempts.any { it.outcome == CallAttemptOutcome.DIALING || it.outcome == CallAttemptOutcome.EVALUATING }
+                    item.attempts.any {
+                        it.outcome == CallAttemptOutcome.DIALING ||
+                            it.outcome == CallAttemptOutcome.SENDING ||
+                            it.outcome == CallAttemptOutcome.EVALUATING
+                    }
             }
             DashboardFilter.WAITING -> allSchedules.filter { item ->
                 item.schedule.status == ScheduleStatus.ACTIVE &&
-                    item.attempts.none { it.outcome == CallAttemptOutcome.DIALING || it.outcome == CallAttemptOutcome.EVALUATING }
+                    item.attempts.none {
+                        it.outcome == CallAttemptOutcome.DIALING ||
+                            it.outcome == CallAttemptOutcome.SENDING ||
+                            it.outcome == CallAttemptOutcome.EVALUATING
+                    }
             }
             DashboardFilter.PAUSED -> allSchedules.filter { it.schedule.status == ScheduleStatus.PAUSED }
             DashboardFilter.ATTENTION_NEEDED -> allSchedules.filter { it.schedule.status == ScheduleStatus.ATTENTION_NEEDED }
             DashboardFilter.HISTORY -> allSchedules.filter { it.schedule.status.isTerminal }
         }
+        val lastTask = allSchedules
+            .asSequence()
+            .map { it.schedule }
+            .filter { !it.isTest || currentSettings.developerMode }
+            .maxByOrNull { it.createdAtMillis }
+
         ScheduleUiState(
             schedules = filtered,
+            lastSchedulableTask = lastTask,
             selectedFilter = filter,
             readiness = readiness,
             availableSims = sims,
+            settings = currentSettings,
             snackbarMessage = snackbar
         )
     }.stateIn(
@@ -90,13 +126,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = ScheduleUiState(
             readiness = readinessFlow.value,
-            availableSims = simsFlow.value
+            availableSims = simsFlow.value,
+            settings = settings.value
         )
     )
 
-    val attemptHistory: StateFlow<List<AttemptHistoryRow>> =
-        container.database.callAttemptDao().observeHistoryRows()
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val attemptHistory: StateFlow<List<AttemptHistoryRow>> = includeTestsFlow
+        .flatMapLatest { includeTests ->
+            container.database.callAttemptDao().observeHistoryRows(includeTests = includeTests)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
     val diagnosticLogs: StateFlow<List<DiagnosticLogEntity>> =
         container.database.diagnosticLogDao().observeRecent()
@@ -125,60 +165,99 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun validatePhone(raw: String): PhoneValidationResult =
         PhoneValidator.validate(raw, container.emergencyNumberChecker)
 
-    suspend fun saveSchedule(
-        editingScheduleId: Long?,
-        contactName: String?,
-        phoneRaw: String,
-        requestedStartAtMillis: Long,
-        totalCalls: Int,
-        intervalMillis: Long,
-        stopIfAnswered: Boolean,
-        simSlotIndex: Int?,
-        subscriptionId: Int?,
-        chimeEnabled: Boolean,
-        speakerphoneEnabled: Boolean,
-        cancelShieldSeconds: Int
-    ): SaveScheduleResult {
+    fun setThemeMode(mode: ThemeMode) = container.settingsRepository.setThemeMode(mode)
+    fun setAmoledBlack(enabled: Boolean) = container.settingsRepository.setAmoledBlack(enabled)
+    fun setDynamicColor(enabled: Boolean) = container.settingsRepository.setDynamicColor(enabled)
+    fun setDefaultCancelShieldSeconds(seconds: Int) = container.settingsRepository.setDefaultCancelShieldSeconds(seconds)
+    fun setDefaultChimeEnabled(enabled: Boolean) = container.settingsRepository.setDefaultChimeEnabled(enabled)
+    fun setDefaultSpeakerphoneEnabled(enabled: Boolean) = container.settingsRepository.setDefaultSpeakerphoneEnabled(enabled)
+    fun setDefaultStopIfAnswered(enabled: Boolean) = container.settingsRepository.setDefaultStopIfAnswered(enabled)
+    fun setDefaultSimSubscriptionId(subscriptionId: Int?) = container.settingsRepository.setDefaultSimSubscriptionId(subscriptionId)
+    fun setDefaultTotalRepeats(count: Int) = container.settingsRepository.setDefaultTotalRepeats(count)
+    fun setDefaultInterval(value: Int, unit: IntervalUnit) = container.settingsRepository.setDefaultInterval(value, unit)
+
+    fun addCustomSnippet(text: String) {
+        if (container.settingsRepository.addCustomSnippet(text)) {
+            snackbarFlow.value = "Saved message snippet"
+        }
+    }
+
+    fun updateCustomSnippet(oldText: String, newText: String) {
+        if (container.settingsRepository.updateCustomSnippet(oldText, newText)) {
+            snackbarFlow.value = "Updated message snippet"
+        }
+    }
+
+    fun removeCustomSnippet(text: String) {
+        container.settingsRepository.removeCustomSnippet(text)
+        snackbarFlow.value = "Removed snippet"
+    }
+
+    fun setDeveloperMode(enabled: Boolean) {
+        container.settingsRepository.setDeveloperMode(enabled)
+        if (!enabled) {
+            viewModelScope.launch(Dispatchers.IO) {
+                container.scheduleEngine.cancelActiveTestSchedules()
+            }
+            snackbarFlow.value = "Developer Mode disabled"
+        }
+    }
+
+    suspend fun saveDraft(draft: ScheduleDraft): SaveScheduleResult {
         if (_isSaving.value) return SaveScheduleResult.Error("Save already in progress")
-        val phoneResult = PhoneValidator.validate(phoneRaw, container.emergencyNumberChecker)
+        val phoneResult = PhoneValidator.validate(draft.phoneRaw, container.emergencyNumberChecker)
         if (phoneResult is PhoneValidationResult.Invalid) {
             return SaveScheduleResult.Error(phoneResult.reason)
         }
         val validated = (phoneResult as PhoneValidationResult.Valid).phone
+        val cleanBody = draft.messageBody.trim().takeIf { it.isNotEmpty() }
+        if (draft.taskType == ScheduleType.SMS && cleanBody == null) {
+            return SaveScheduleResult.Error("Enter a message to send")
+        }
+        val intervalMillis = draft.intervalValue.coerceAtLeast(1).toLong() * draft.intervalUnit.unitMillis
+        val startAtMillis = if (draft.editingScheduleId == null && draft.quickOffsetMillis != null) {
+            System.currentTimeMillis() + draft.quickOffsetMillis
+        } else {
+            draft.startAtMillis
+        }
         val request = CreateScheduleRequest(
-            contactName = contactName,
+            contactName = draft.contactName,
             phoneRaw = validated.raw,
             phoneNormalized = validated.normalized,
-            requestedStartAtMillis = requestedStartAtMillis,
-            totalCalls = totalCalls,
+            requestedStartAtMillis = startAtMillis,
+            totalCalls = draft.totalCount,
             intervalMillis = intervalMillis,
-            stopIfAnswered = stopIfAnswered,
-            simSlotIndex = simSlotIndex,
-            subscriptionId = subscriptionId,
-            chimeEnabled = chimeEnabled,
-            speakerphoneEnabled = speakerphoneEnabled,
-            cancelShieldSeconds = cancelShieldSeconds
+            stopIfAnswered = if (draft.taskType == ScheduleType.SMS) false else draft.stopIfAnswered,
+            simSlotIndex = draft.simSlotIndex,
+            subscriptionId = draft.subscriptionId,
+            chimeEnabled = if (draft.taskType == ScheduleType.SMS) false else draft.chimeEnabled,
+            speakerphoneEnabled = if (draft.taskType == ScheduleType.SMS) false else draft.speakerphoneEnabled,
+            cancelShieldSeconds = if (draft.taskType == ScheduleType.SMS) 0 else draft.cancelShieldSeconds,
+            taskType = draft.taskType,
+            messageBody = cleanBody,
+            isTest = draft.isTest
         )
 
         _isSaving.value = true
         return try {
             val result = withContext(Dispatchers.IO) {
-                if (editingScheduleId == null) {
+                if (draft.editingScheduleId == null) {
                     container.scheduleEngine.createSchedule(request)
                 } else {
-                    container.scheduleEngine.updateSchedule(editingScheduleId, request)
+                    container.scheduleEngine.updateSchedule(draft.editingScheduleId, request)
                 }
             }
+            val verb = if (draft.taskType == ScheduleType.SMS) "SMS" else "call"
             when (result) {
                 is SaveScheduleResult.Created -> {
                     snackbarFlow.value = if (result.needsExactAlarmGrant) {
                         "Saved, but grant Alarms & reminders in Readiness to fire"
                     } else {
-                        "Scheduled ${validated.masked} (${totalCalls}x)"
+                        "Scheduled $verb to ${validated.masked} (${draft.totalCount}x)"
                     }
                 }
                 SaveScheduleResult.Updated -> {
-                    snackbarFlow.value = "Updated schedule for ${validated.masked}"
+                    snackbarFlow.value = "Updated $verb schedule for ${validated.masked}"
                 }
                 is SaveScheduleResult.Error -> Unit
             }
@@ -251,12 +330,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             attempts.forEach { row ->
                 val ts = fmt.format(Instant.ofEpochMilli(row.attempt.scheduledAtMillis))
                 val masked = PhoneValidator.maskPhoneNumber(row.phoneNumberNormalized)
-                appendLine("$ts | sch=${row.attempt.scheduleId} #${row.attempt.attemptNumber} | $masked | ${row.attempt.outcome} | dur=${row.attempt.durationSeconds ?: "-"}s | ${row.attempt.errorDetail ?: ""}")
+                val outcomeText = OutcomeDisplayFormatter.formatOutcomeLabel(row.attempt.outcome, row.taskType)
+                val typeTag = if (row.taskType == ScheduleType.SMS) "SMS" else "Call"
+                val bodyNote = if (row.taskType == ScheduleType.SMS) " | [message text redacted]" else ""
+                val errText = row.attempt.errorDetail?.let { OutcomeDisplayFormatter.sanitizeDiagnosticText(it) } ?: ""
+                appendLine("$ts | $typeTag | sch=${row.attempt.scheduleId} #${row.attempt.attemptNumber} | $masked | $outcomeText | dur=${row.attempt.durationSeconds ?: "-"}s$bodyNote | $errText")
             }
             appendLine("--- Traces (${logs.size}) ---")
             logs.forEach { log ->
                 val ts = fmt.format(Instant.ofEpochMilli(log.timestampMillis))
-                appendLine("$ts [${log.category}] (sch=${log.scheduleId ?: "-"}) ${log.message}")
+                val cleanCat = OutcomeDisplayFormatter.formatCategoryLabel(log.category)
+                val cleanMsg = OutcomeDisplayFormatter.sanitizeDiagnosticText(log.message)
+                appendLine("$ts [$cleanCat] (sch=${log.scheduleId ?: "-"}) $cleanMsg")
             }
         }
     }

@@ -15,5 +15,7 @@ data class ScheduleWithAttempts(
 data class AttemptHistoryRow(
     @Embedded val attempt: CallAttemptEntity,
     val contactName: String?,
-    val phoneNumberNormalized: String
+    val phoneNumberNormalized: String,
+    val taskType: com.adialer.app.domain.ScheduleType = com.adialer.app.domain.ScheduleType.CALL,
+    val isTest: Boolean = false
 )

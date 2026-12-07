@@ -24,11 +24,15 @@ class BootAndPackageReceiver : BroadcastReceiver() {
         val container = app.container
         val pendingResult = goAsync()
 
+        val isProcessRestart = action == Intent.ACTION_BOOT_COMPLETED ||
+            action == Intent.ACTION_MY_PACKAGE_REPLACED
+
         container.applicationScope.launch {
             try {
                 withTimeout(8_000L) {
                     container.scheduleEngine.recoverAndRehydrateOnSystemEvent(
                         eventName = action,
+                        isProcessRestart = isProcessRestart,
                         callLogMatchLookup = { attempt, schedule ->
                             container.lookupAttemptCallLog(attempt, schedule.id)
                         }

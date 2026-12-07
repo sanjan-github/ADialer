@@ -1,15 +1,20 @@
 package com.adialer.app.ui
 
 import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -80,10 +85,37 @@ class CallDispatchActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableLockscreenWakeFlags()
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        val initialSettings = (application as ADialerApplication).container.settingsRepository.current
+        val initialDark = when (initialSettings.themeMode) {
+            com.adialer.app.data.ThemeMode.DARK -> true
+            com.adialer.app.data.ThemeMode.LIGHT -> false
+            com.adialer.app.data.ThemeMode.SYSTEM ->
+                (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        }
+        enableEdgeToEdge(
+            statusBarStyle = if (initialDark) SystemBarStyle.dark(AndroidColor.TRANSPARENT) else SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
+            navigationBarStyle = if (initialDark) SystemBarStyle.dark(AndroidColor.TRANSPARENT) else SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+        )
 
         setContent {
-            ADialerTheme {
+            val appSettings by (application as ADialerApplication).container.settingsRepository.settings.collectAsStateWithLifecycle()
+            val systemDark = isSystemInDarkTheme()
+            val darkTheme = when (appSettings.themeMode) {
+                com.adialer.app.data.ThemeMode.SYSTEM -> systemDark
+                com.adialer.app.data.ThemeMode.LIGHT -> false
+                com.adialer.app.data.ThemeMode.DARK -> true
+            }
+            LaunchedEffect(darkTheme) {
+                enableEdgeToEdge(
+                    statusBarStyle = if (darkTheme) SystemBarStyle.dark(AndroidColor.TRANSPARENT) else SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
+                    navigationBarStyle = if (darkTheme) SystemBarStyle.dark(AndroidColor.TRANSPARENT) else SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                )
+            }
+            ADialerTheme(
+                darkTheme = darkTheme,
+                amoledBlack = appSettings.amoledBlack,
+                dynamicColor = appSettings.dynamicColor
+            ) {
                 // Lock swipe-back while shield is active so PENDING attempt is never stranded without alarms
                 BackHandler(enabled = !isTerminalOrBusy) {}
                 CallDispatchScreen(
@@ -187,7 +219,7 @@ class CallDispatchActivity : ComponentActivity() {
                 container.scheduleEngine.markPermissionNeeded(
                     scheduleId,
                     attempt.id,
-                    "CALL_PHONE permission missing"
+                    "Make phone calls permission is required"
                 )
                 Toast.makeText(this@CallDispatchActivity, "Call permission required", Toast.LENGTH_LONG).show()
                 finish()
@@ -294,11 +326,12 @@ class CallDispatchActivity : ComponentActivity() {
                 )
             ) {
                 is PlaceCallResult.Placed -> {
+                    val modeTag = if (placeResult.usedFallbackIntent) "fallback dialer" else "system telecom"
                     container.scheduleEngine.logDiagnostic(
                         schedule.id,
                         attempt.attemptNumber,
                         "DIAL",
-                        "Call placed (fallbackIntent=${placeResult.usedFallbackIntent}, monitorFgs=$monitorStarted)"
+                        "Call placed via $modeTag"
                     )
                     finish()
                 }
@@ -308,7 +341,9 @@ class CallDispatchActivity : ComponentActivity() {
                         schedule.id,
                         attempt.id,
                         CallAttemptOutcome.FAILED_PERMISSION,
-                        "Missing ${placeResult.permission}"
+                        com.adialer.app.domain.OutcomeDisplayFormatter.sanitizeDiagnosticText(
+                            "Missing ${placeResult.permission}"
+                        )
                     )
                     finish()
                 }

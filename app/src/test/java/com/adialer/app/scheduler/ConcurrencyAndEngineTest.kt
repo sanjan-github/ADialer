@@ -45,6 +45,12 @@ class ConcurrencyAndEngineTest {
             return true
         }
 
+        override fun scheduleSmsDispatch(scheduleId: Long, attemptId: Long, attemptNumber: Int, triggerAtMillis: Long): Boolean {
+            if (!exactAllowed) return false
+            armed[scheduleId] = ArmedAlarm(scheduleId, attemptId, attemptNumber, triggerAtMillis)
+            return true
+        }
+
         override fun scheduleFallbackTimeout(scheduleId: Long, attemptId: Long, attemptNumber: Int, triggerAtMillis: Long) {}
 
         override fun cancelScheduleAlarms(scheduleId: Long) {
@@ -91,10 +97,13 @@ class ConcurrencyAndEngineTest {
         }
 
         val scheduleDao = object : ScheduleDao {
-            override fun observeAllWithAttempts(): Flow<List<ScheduleWithAttempts>> = MutableStateFlow(emptyList())
+            override fun observeAllWithAttempts(includeTests: Boolean): Flow<List<ScheduleWithAttempts>> =
+                MutableStateFlow(emptyList())
             override suspend fun getById(scheduleId: Long): ScheduleEntity? = schedules[scheduleId]
             override suspend fun getActiveSchedules(): List<ScheduleEntity> =
                 schedules.values.filter { it.status == ScheduleStatus.ACTIVE }
+            override suspend fun getNonTerminalTestSchedules(): List<ScheduleEntity> =
+                schedules.values.filter { it.isTest && !it.status.isTerminal }
             override suspend fun insert(schedule: ScheduleEntity): Long {
                 val id = nextSchId++
                 schedules[id] = schedule.copy(id = id)
@@ -157,7 +166,8 @@ class ConcurrencyAndEngineTest {
                 attempts.values.filter { it.scheduleId == scheduleId && it.outcome == CallAttemptOutcome.DIALING }.maxByOrNull { it.id }
             override suspend fun getMatchedCallLogIds(): List<Long> =
                 attempts.values.mapNotNull { it.matchedCallLogId }
-            override fun observeHistoryRows(limit: Int): Flow<List<AttemptHistoryRow>> = MutableStateFlow(emptyList())
+            override fun observeHistoryRows(includeTests: Boolean, limit: Int): Flow<List<AttemptHistoryRow>> =
+                MutableStateFlow(emptyList())
             override suspend fun claimForDialing(attemptId: Long, triggeredAtMillis: Long, placedAtMillis: Long): Int {
                 val cur = attempts[attemptId] ?: return 0
                 if (cur.outcome != CallAttemptOutcome.PENDING) return 0
@@ -168,9 +178,61 @@ class ConcurrencyAndEngineTest {
                 )
                 return 1
             }
+            override suspend fun claimForSending(
+                attemptId: Long,
+                placedAtMillis: Long,
+                partCount: Int,
+                initialState: String
+            ): Int {
+                val cur = attempts[attemptId] ?: return 0
+                if (cur.outcome != CallAttemptOutcome.PENDING) return 0
+                attempts[attemptId] = cur.copy(
+                    outcome = CallAttemptOutcome.SENDING,
+                    placedAtMillis = placedAtMillis,
+                    smsPartCount = partCount,
+                    smsSentState = initialState,
+                    smsDeliveredState = initialState
+                )
+                return 1
+            }
+            override suspend fun updateSmsPartStates(
+                attemptId: Long,
+                smsSentState: String,
+                smsDeliveredState: String,
+                smsSentAtMillis: Long?,
+                smsDeliveredAtMillis: Long?
+            ): Int {
+                val cur = attempts[attemptId] ?: return 0
+                if (cur.outcome != CallAttemptOutcome.SENDING &&
+                    cur.outcome != CallAttemptOutcome.EVALUATING &&
+                    cur.outcome != CallAttemptOutcome.SMS_SENT
+                ) return 0
+                attempts[attemptId] = cur.copy(
+                    smsSentState = smsSentState,
+                    smsDeliveredState = smsDeliveredState,
+                    smsSentAtMillis = smsSentAtMillis,
+                    smsDeliveredAtMillis = smsDeliveredAtMillis
+                )
+                return 1
+            }
+            override suspend fun upgradeSmsToDelivered(
+                attemptId: Long,
+                smsDeliveredState: String,
+                smsDeliveredAtMillis: Long
+            ): Int {
+                val cur = attempts[attemptId] ?: return 0
+                if (cur.outcome != CallAttemptOutcome.SMS_SENT) return 0
+                attempts[attemptId] = cur.copy(
+                    outcome = CallAttemptOutcome.SMS_DELIVERED,
+                    smsDeliveredState = smsDeliveredState,
+                    smsDeliveredAtMillis = smsDeliveredAtMillis,
+                    endedAtMillis = cur.endedAtMillis ?: smsDeliveredAtMillis
+                )
+                return 1
+            }
             override suspend fun claimForEvaluation(attemptId: Long): Int {
                 val cur = attempts[attemptId] ?: return 0
-                if (cur.outcome != CallAttemptOutcome.DIALING) return 0
+                if (cur.outcome != CallAttemptOutcome.DIALING && cur.outcome != CallAttemptOutcome.SENDING) return 0
                 attempts[attemptId] = cur.copy(outcome = CallAttemptOutcome.EVALUATING)
                 return 1
             }
@@ -216,11 +278,22 @@ class ConcurrencyAndEngineTest {
                 }
                 return count
             }
-            override suspend fun getOrphanedDialingOrEvaluatingAttempts(): List<CallAttemptEntity> =
+            override suspend fun getOrphanedInFlightAttempts(): List<CallAttemptEntity> =
                 attempts.values.filter { a ->
                     val s = schedules[a.scheduleId]
                     s?.status == ScheduleStatus.ACTIVE &&
-                        (a.outcome == CallAttemptOutcome.DIALING || a.outcome == CallAttemptOutcome.EVALUATING)
+                        (a.outcome == CallAttemptOutcome.DIALING ||
+                            a.outcome == CallAttemptOutcome.SENDING ||
+                            a.outcome == CallAttemptOutcome.EVALUATING)
+                }
+            override suspend fun getOrphanedDialingOrEvaluatingAttempts(): List<CallAttemptEntity> =
+                getOrphanedInFlightAttempts()
+            override suspend fun hasInFlightAttempt(scheduleId: Long): Boolean =
+                attempts.values.any { a ->
+                    a.scheduleId == scheduleId &&
+                        (a.outcome == CallAttemptOutcome.DIALING ||
+                            a.outcome == CallAttemptOutcome.SENDING ||
+                            a.outcome == CallAttemptOutcome.EVALUATING)
                 }
             override suspend fun getLatestDialingAttempt(): CallAttemptEntity? =
                 attempts.values.filter { it.outcome == CallAttemptOutcome.DIALING }.maxByOrNull { it.id }

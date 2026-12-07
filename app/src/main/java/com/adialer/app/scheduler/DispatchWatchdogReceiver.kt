@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import com.adialer.app.ADialerApplication
 import com.adialer.app.domain.CallAttemptOutcome
+import com.adialer.app.domain.ScheduleType
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 
@@ -46,23 +47,38 @@ class DispatchWatchdogReceiver : BroadcastReceiver() {
                                 attempt != null &&
                                 attempt.outcome == CallAttemptOutcome.PENDING
                             ) {
-                                container.scheduleEngine.logDiagnostic(
-                                    scheduleId,
-                                    attemptNumber,
-                                    "WATCHDOG",
-                                    "CallDispatchActivity did not open within 2s; posting FSI fallback alert"
-                                )
-                                container.notificationHelper.showWatchdogFsiAlert(
-                                    schedule = schedule,
-                                    attemptId = attemptId,
-                                    attemptNumber = attemptNumber
-                                )
+                                if (schedule.taskType == ScheduleType.SMS) {
+                                    container.scheduleEngine.logDiagnostic(
+                                        scheduleId,
+                                        attemptNumber,
+                                        "WATCHDOG",
+                                        "SMS dispatch alarm delayed past 2s; dispatching via background watchdog"
+                                    )
+                                    container.smsDispatchCoordinator.dispatchScheduledSms(
+                                        scheduleId = scheduleId,
+                                        requestedAttemptId = attemptId
+                                    )
+                                } else {
+                                    container.scheduleEngine.logDiagnostic(
+                                        scheduleId,
+                                        attemptNumber,
+                                        "WATCHDOG",
+                                        "Dial screen did not open within 2s; posting lockscreen alert"
+                                    )
+                                    container.notificationHelper.showWatchdogFsiAlert(
+                                        schedule = schedule,
+                                        attemptId = attemptId,
+                                        attemptNumber = attemptNumber
+                                    )
+                                }
                             }
                         }
 
                         PendingIntentFactory.ACTION_FALLBACK_TIMEOUT -> {
                             val attempt = attemptDao.getById(attemptId)
-                            if (attempt != null && attempt.outcome == CallAttemptOutcome.DIALING) {
+                            if (attempt != null && attempt.outcome == CallAttemptOutcome.SENDING) {
+                                container.smsDispatchCoordinator.onSmsTimeout(scheduleId, attemptId)
+                            } else if (attempt != null && attempt.outcome == CallAttemptOutcome.DIALING) {
                                 if (container.callPlacer.isLineBusy()) {
                                     // Call is still active past 20s; re-defer fallback check without cutting off call
                                     val nextCheck = container.clock.nowMillis() + 20_000L

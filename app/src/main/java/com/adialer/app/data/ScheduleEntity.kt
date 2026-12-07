@@ -9,14 +9,18 @@ import com.adialer.app.domain.ScheduleStatus
 @Entity(
     tableName = "schedules",
     indices = [
-        Index(value = ["status", "nextTriggerAtMillis"])
+        Index(value = ["status", "nextTriggerAtMillis"]),
+        Index(value = ["isTest"])
     ]
 )
 data class ScheduleEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    @androidx.room.ColumnInfo(defaultValue = "'CALL'")
+    val taskType: com.adialer.app.domain.ScheduleType = com.adialer.app.domain.ScheduleType.CALL,
     val contactName: String?,
     val phoneNumberRaw: String,
     val phoneNumberNormalized: String,
+    val messageBody: String? = null,
     val startAtMillis: Long,
     val nextTriggerAtMillis: Long?,
     val zoneId: String,
@@ -29,6 +33,8 @@ data class ScheduleEntity(
     val chimeEnabled: Boolean = true,
     val speakerphoneEnabled: Boolean = false,
     val cancelShieldSeconds: Int = 3,
+    @androidx.room.ColumnInfo(defaultValue = "0")
+    val isTest: Boolean = false,
     val status: ScheduleStatus = ScheduleStatus.ACTIVE,
     val lastError: String? = null,
     val createdAtMillis: Long,
@@ -43,6 +49,7 @@ data class ScheduleEntity(
         completedCalls = completedCalls,
         intervalMillis = intervalMillis,
         stopIfAnswered = stopIfAnswered,
-        status = status
+        status = status,
+        taskType = taskType
     )
 }

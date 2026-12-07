@@ -33,6 +33,14 @@ data class CallAttemptEntity(
     val durationSeconds: Long? = null,
     val matchedCallLogId: Long? = null,
     val busyDeferralCount: Int = 0,
+    @androidx.room.ColumnInfo(defaultValue = "0")
+    val smsPartCount: Int = 0,
+    @androidx.room.ColumnInfo(defaultValue = "''")
+    val smsSentState: String = "",
+    @androidx.room.ColumnInfo(defaultValue = "''")
+    val smsDeliveredState: String = "",
+    val smsSentAtMillis: Long? = null,
+    val smsDeliveredAtMillis: Long? = null,
     val outcome: CallAttemptOutcome = CallAttemptOutcome.PENDING,
     val errorDetail: String? = null
 ) {

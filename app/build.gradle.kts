@@ -8,7 +8,7 @@ plugins {
 }
 
 class RoomSchemaArgProvider(
-    @get:OutputDirectory
+    @get:org.gradle.api.tasks.Internal
     val schemaDir: File
 ) : CommandLineArgumentProvider {
     override fun asArguments(): Iterable<String> =
@@ -23,8 +23,8 @@ android {
         applicationId = "com.adialer.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "2.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -55,6 +55,18 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+}
+
+android {
+    sourceSets {
+        getByName("androidTest") {
+            assets.directories.add("$projectDir/schemas")
+        }
+    }
+}
+
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("AndroidTestAssets") }.configureEach {
+    mustRunAfter(tasks.matching { t -> t.name.startsWith("ksp") })
 }
 
 kotlin {
@@ -98,4 +110,13 @@ dependencies {
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.room.testing)
+
+    constraints {
+        implementation("org.jetbrains.kotlinx:kotlinx-serialization-bom:1.8.1") {
+            because("Align kotlinx-serialization-core across debug and androidTest for Room 2.8.5 MigrationTestHelper")
+        }
+        implementation("org.jetbrains.kotlinx:kotlinx-serialization-core:1.8.1") {
+            because("Prevent AGP consistent resolution from downgrading core below room-migration 2.8.5")
+        }
+    }
 }

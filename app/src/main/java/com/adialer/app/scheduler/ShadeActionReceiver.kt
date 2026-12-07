@@ -16,7 +16,8 @@ class ShadeActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
         if (action != PendingIntentFactory.ACTION_SKIP_NEXT &&
-            action != PendingIntentFactory.ACTION_STOP_SEQUENCE
+            action != PendingIntentFactory.ACTION_STOP_SEQUENCE &&
+            action != PendingIntentFactory.ACTION_SEND_NOW
         ) {
             return
         }
@@ -37,6 +38,12 @@ class ShadeActionReceiver : BroadcastReceiver() {
                         return@withTimeout
                     }
                     when (action) {
+                        PendingIntentFactory.ACTION_SEND_NOW -> {
+                            container.smsDispatchCoordinator.dispatchScheduledSms(
+                                scheduleId = scheduleId,
+                                requestedAttemptId = null
+                            )
+                        }
                         PendingIntentFactory.ACTION_SKIP_NEXT -> {
                             container.scheduleEngine.skipAttempt(scheduleId)
                         }

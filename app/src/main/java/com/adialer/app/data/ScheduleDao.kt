@@ -12,14 +12,36 @@ import kotlinx.coroutines.flow.Flow
 interface ScheduleDao {
 
     @Transaction
-    @Query("SELECT * FROM schedules ORDER BY CASE WHEN status = 'ACTIVE' THEN 0 WHEN status = 'ATTENTION_NEEDED' THEN 1 WHEN status = 'PAUSED' THEN 2 ELSE 3 END, COALESCE(nextTriggerAtMillis, updatedAtMillis) ASC, id DESC")
-    fun observeAllWithAttempts(): Flow<List<ScheduleWithAttempts>>
+    @Query(
+        """
+        SELECT * FROM schedules
+        WHERE (:includeTests = 1 OR isTest = 0 OR status IN ('ACTIVE', 'ATTENTION_NEEDED', 'PAUSED'))
+        ORDER BY
+            CASE
+                WHEN status = 'ACTIVE' THEN 0
+                WHEN status = 'ATTENTION_NEEDED' THEN 1
+                WHEN status = 'PAUSED' THEN 2
+                ELSE 3
+            END ASC,
+            CASE WHEN status IN ('ACTIVE', 'ATTENTION_NEEDED', 'PAUSED')
+                THEN COALESCE(nextTriggerAtMillis, updatedAtMillis)
+            END ASC,
+            CASE WHEN status NOT IN ('ACTIVE', 'ATTENTION_NEEDED', 'PAUSED')
+                THEN updatedAtMillis
+            END DESC,
+            id DESC
+        """
+    )
+    fun observeAllWithAttempts(includeTests: Boolean = false): Flow<List<ScheduleWithAttempts>>
 
     @Query("SELECT * FROM schedules WHERE id = :scheduleId")
     suspend fun getById(scheduleId: Long): ScheduleEntity?
 
     @Query("SELECT * FROM schedules WHERE status = 'ACTIVE' ORDER BY nextTriggerAtMillis ASC")
     suspend fun getActiveSchedules(): List<ScheduleEntity>
+
+    @Query("SELECT * FROM schedules WHERE isTest = 1 AND status IN ('ACTIVE', 'ATTENTION_NEEDED', 'PAUSED')")
+    suspend fun getNonTerminalTestSchedules(): List<ScheduleEntity>
 
     @Insert
     suspend fun insert(schedule: ScheduleEntity): Long

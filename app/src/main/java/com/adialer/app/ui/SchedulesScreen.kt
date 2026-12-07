@@ -28,7 +28,10 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AssistChip
@@ -63,9 +66,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.adialer.app.data.ScheduleEntity
 import com.adialer.app.data.ScheduleWithAttempts
 import com.adialer.app.domain.CallAttemptOutcome
+import com.adialer.app.domain.OutcomeDisplayFormatter
 import com.adialer.app.domain.ScheduleStatus
+import com.adialer.app.domain.ScheduleType
+import com.adialer.app.ui.theme.adialerCardBorder
 import kotlinx.coroutines.delay
 import java.time.Instant
 import java.time.ZoneId
@@ -79,7 +86,9 @@ fun SchedulesScreen(
     onSelectFilter: (DashboardFilter) -> Unit,
     onOpenReadiness: () -> Unit,
     onOpenLogs: () -> Unit,
+    onOpenSettings: () -> Unit,
     onNewSchedule: (testIn10s: Boolean) -> Unit,
+    onRepeatSchedule: (ScheduleEntity) -> Unit,
     onEditSchedule: (ScheduleWithAttempts) -> Unit,
     onTogglePauseResume: (Long, Boolean) -> Unit,
     onSkipNext: (Long) -> Unit,
@@ -108,6 +117,7 @@ fun SchedulesScreen(
     }
 
     val readiness = uiState.readiness
+    val devMode = uiState.settings.developerMode
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -154,7 +164,10 @@ fun SchedulesScreen(
                         )
                     }
                     IconButton(onClick = onOpenLogs) {
-                        Icon(Icons.Default.History, contentDescription = "Execution Logs")
+                        Icon(Icons.Default.History, contentDescription = "Activity Logs")
+                    }
+                    IconButton(onClick = onOpenSettings) {
+                        Icon(Icons.Default.Settings, contentDescription = "Settings")
                     }
                 }
             )
@@ -164,18 +177,20 @@ fun SchedulesScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                FilledTonalButton(
-                    onClick = { onNewSchedule(true) },
-                    modifier = Modifier.height(52.dp)
-                ) {
-                    Icon(Icons.Default.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Test 10s")
+                if (devMode) {
+                    FilledTonalButton(
+                        onClick = { onNewSchedule(true) },
+                        modifier = Modifier.height(52.dp)
+                    ) {
+                        Icon(Icons.Default.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Test 10s")
+                    }
                 }
                 ExtendedFloatingActionButton(
                     onClick = { onNewSchedule(false) },
                     icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                    text = { Text("Schedule Call") }
+                    text = { Text("New Task") }
                 )
             }
         }
@@ -201,6 +216,7 @@ fun SchedulesScreen(
             if (readiness != null && !readiness.allRequiredReady) {
                 Card(
                     onClick = onOpenReadiness,
+                    border = adialerCardBorder(),
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.errorContainer
                     ),
@@ -219,7 +235,7 @@ fun SchedulesScreen(
                             tint = MaterialTheme.colorScheme.onErrorContainer
                         )
                         Text(
-                            text = "Grant required calling & exact alarm permissions so calls dial automatically when locked.",
+                            text = "Grant required calling & exact alarm permissions so tasks fire automatically when locked.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onErrorContainer,
                             modifier = Modifier.weight(1f)
@@ -241,22 +257,43 @@ fun SchedulesScreen(
                 }
             }
 
+            val lastTask = uiState.lastSchedulableTask
             if (uiState.schedules.isEmpty()) {
-                EmptyScheduleState(
-                    filter = uiState.selectedFilter,
-                    onScheduleNow = { onNewSchedule(false) },
-                    onTestIn10s = { onNewSchedule(true) }
-                )
+                Column(modifier = Modifier.fillMaxSize()) {
+                    if (lastTask != null) {
+                        RepeatLastBanner(
+                            task = lastTask,
+                            onRepeat = { onRepeatSchedule(lastTask) },
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                        )
+                    }
+                    EmptyScheduleState(
+                        filter = uiState.selectedFilter,
+                        developerMode = devMode,
+                        onScheduleNow = { onNewSchedule(false) },
+                        onTestIn10s = { onNewSchedule(true) }
+                    )
+                }
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    if (lastTask != null) {
+                        item(key = "repeat-last-banner") {
+                            RepeatLastBanner(
+                                task = lastTask,
+                                onRepeat = { onRepeatSchedule(lastTask) }
+                            )
+                        }
+                    }
+
                     items(uiState.schedules, key = { it.schedule.id }) { item ->
                         ScheduleCard(
                             item = item,
                             nowMillis = nowMillis,
+                            onRepeat = { onRepeatSchedule(item.schedule) },
                             onEdit = { onEditSchedule(item) },
                             onTogglePauseResume = {
                                 onTogglePauseResume(
@@ -276,8 +313,65 @@ fun SchedulesScreen(
 }
 
 @Composable
+private fun RepeatLastBanner(
+    task: ScheduleEntity,
+    onRepeat: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val label = task.contactName?.takeIf { it.isNotBlank() } ?: task.phoneNumberRaw
+    val isSms = task.taskType == ScheduleType.SMS
+    val kindWord = if (isSms) "Message" else "Call"
+    val preview = if (isSms && !task.messageBody.isNullOrBlank()) " • \"${task.messageBody}\"" else ""
+
+    Card(
+        onClick = onRepeat,
+        border = adialerCardBorder(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        ),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(
+                imageVector = if (isSms) Icons.Default.Sms else Icons.Default.Call,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Repeat Last: $label",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "$kindWord • ${task.totalCalls}x • Every ${formatInterval(task.intervalMillis)}$preview",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            FilledTonalButton(onClick = onRepeat) {
+                Icon(Icons.Default.Replay, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Repeat")
+            }
+        }
+    }
+}
+
+@Composable
 private fun EmptyScheduleState(
     filter: DashboardFilter,
+    developerMode: Boolean,
     onScheduleNow: () -> Unit,
     onTestIn10s: () -> Unit
 ) {
@@ -288,6 +382,7 @@ private fun EmptyScheduleState(
         contentAlignment = Alignment.Center
     ) {
         Card(
+            border = adialerCardBorder(),
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow
             ),
@@ -315,23 +410,25 @@ private fun EmptyScheduleState(
                 }
                 Spacer(modifier = Modifier.height(16.dp))
                 Text(
-                    text = if (filter == DashboardFilter.ALL) "No scheduled calls yet" else "No ${filter.label.lowercase()} schedules",
+                    text = if (filter == DashboardFilter.ALL) "No scheduled tasks yet" else "No ${filter.label.lowercase()} schedules",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "Pick a contact, start date & time, repeat count, and interval. ADialer wakes the device and places calls automatically.",
+                    text = "Pick a contact, choose Call or Message, set start time and cadence. ADialer handles every attempt offline.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.height(16.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Button(onClick = onScheduleNow) {
-                        Text("Schedule Call")
+                        Text("Schedule Task")
                     }
-                    OutlinedButton(onClick = onTestIn10s) {
-                        Text("Test in 10s")
+                    if (developerMode) {
+                        OutlinedButton(onClick = onTestIn10s) {
+                            Text("Test in 10s")
+                        }
                     }
                 }
             }
@@ -343,6 +440,7 @@ private fun EmptyScheduleState(
 private fun ScheduleCard(
     item: ScheduleWithAttempts,
     nowMillis: Long,
+    onRepeat: () -> Unit,
     onEdit: () -> Unit,
     onTogglePauseResume: () -> Unit,
     onSkipNext: () -> Unit,
@@ -350,8 +448,15 @@ private fun ScheduleCard(
     onDelete: () -> Unit
 ) {
     val sch = item.schedule
+    val isSms = sch.taskType == ScheduleType.SMS
+    val isSending = sch.status == ScheduleStatus.ACTIVE &&
+        item.attempts.any { it.outcome == CallAttemptOutcome.SENDING }
     val isDialing = sch.status == ScheduleStatus.ACTIVE &&
-        item.attempts.any { it.outcome == CallAttemptOutcome.DIALING || it.outcome == CallAttemptOutcome.EVALUATING }
+        item.attempts.any {
+            it.outcome == CallAttemptOutcome.DIALING ||
+                it.outcome == CallAttemptOutcome.SENDING ||
+                it.outcome == CallAttemptOutcome.EVALUATING
+        }
 
     val displayName = sch.contactName?.takeIf { it.isNotBlank() } ?: sch.phoneNumberRaw
     val initials = displayName
@@ -363,6 +468,11 @@ private fun ScheduleCard(
         .ifEmpty { "#" }
 
     val (badgeText, badgeContainer, badgeContent) = when {
+        isSending -> Triple(
+            "Sending",
+            MaterialTheme.colorScheme.primaryContainer,
+            MaterialTheme.colorScheme.onPrimaryContainer
+        )
         isDialing -> Triple(
             "Dialing",
             MaterialTheme.colorScheme.primaryContainer,
@@ -389,7 +499,7 @@ private fun ScheduleCard(
             MaterialTheme.colorScheme.onSecondaryContainer
         )
         sch.status == ScheduleStatus.COMPLETED_ALL -> Triple(
-            "Completed",
+            if (isSms) "All Sent" else "Completed",
             MaterialTheme.colorScheme.surfaceContainerHighest,
             MaterialTheme.colorScheme.onSurface
         )
@@ -401,6 +511,7 @@ private fun ScheduleCard(
     }
 
     Card(
+        border = adialerCardBorder(),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow
         ),
@@ -415,25 +526,57 @@ private fun ScheduleCard(
                     modifier = Modifier
                         .size(44.dp)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primaryContainer),
+                        .background(
+                            if (isSms) MaterialTheme.colorScheme.tertiaryContainer
+                            else MaterialTheme.colorScheme.primaryContainer
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = initials,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
+                    if (isSms) {
+                        Icon(
+                            Icons.Default.Sms,
+                            contentDescription = "Scheduled Message",
+                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    } else {
+                        Text(
+                            text = initials,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
                 }
 
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = displayName,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = displayName,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (sch.isTest) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(MaterialTheme.shapes.extraSmall)
+                                    .background(MaterialTheme.colorScheme.tertiaryContainer)
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "Test",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                            }
+                        }
+                    }
                     Text(
                         text = sch.phoneNumberRaw,
                         style = MaterialTheme.typography.bodySmall,
@@ -448,6 +591,17 @@ private fun ScheduleCard(
                         onCheckedChange = { onTogglePauseResume() }
                     )
                 }
+            }
+
+            if (isSms && !sch.messageBody.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = sch.messageBody,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -471,39 +625,41 @@ private fun ScheduleCard(
                 }
 
                 val simText = sch.simSlotIndex?.let { "SIM ${it + 1}" } ?: "Default SIM"
+                val unitNoun = if (isSms) "msgs" else "calls"
                 Text(
-                    text = "$simText • ${sch.completedCalls}/${sch.totalCalls} calls • Every ${formatInterval(sch.intervalMillis)}",
+                    text = "$simText • ${sch.completedCalls}/${sch.totalCalls} $unitNoun • Every ${formatInterval(sch.intervalMillis)}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = if (sch.stopIfAnswered) "Stop if answered" else "Always call ${sch.totalCalls}x",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                if (sch.chimeEnabled) {
-                    Icon(
-                        Icons.Default.NotificationsActive,
-                        contentDescription = "Pre-call chime enabled",
-                        modifier = Modifier.size(14.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+            if (!isSms) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (sch.stopIfAnswered) "Stop if answered" else "Always call ${sch.totalCalls}x",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
                     )
-                }
-                if (sch.speakerphoneEnabled) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.VolumeUp,
-                        contentDescription = "Speakerphone hint enabled",
-                        modifier = Modifier.size(14.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    if (sch.chimeEnabled) {
+                        Icon(
+                            Icons.Default.NotificationsActive,
+                            contentDescription = "Pre-call chime enabled",
+                            modifier = Modifier.size(14.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (sch.speakerphoneEnabled) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.VolumeUp,
+                            contentDescription = "Speakerphone hint enabled",
+                            modifier = Modifier.size(14.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
 
@@ -512,8 +668,9 @@ private fun ScheduleCard(
                 val nextAttempt = (sch.completedCalls + 1).coerceAtMost(sch.totalCalls)
                 val remainingMs = (sch.nextTriggerAtMillis - nowMillis).coerceAtLeast(0L)
                 val formattedWhen = formatEpoch(sch.nextTriggerAtMillis)
+                val attemptWord = if (isSms) "Message" else "Attempt"
                 Text(
-                    text = "Attempt $nextAttempt/${sch.totalCalls} in ${formatCountdown(remainingMs)} ($formattedWhen)",
+                    text = "$attemptWord $nextAttempt/${sch.totalCalls} in ${formatCountdown(remainingMs)} ($formattedWhen)",
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.primary
@@ -524,7 +681,7 @@ private fun ScheduleCard(
             if (!err.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = err,
+                    text = OutcomeDisplayFormatter.sanitizeDiagnosticText(err),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error
                 )
@@ -537,6 +694,12 @@ private fun ScheduleCard(
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                TextButton(onClick = onRepeat) {
+                    Icon(Icons.Default.Replay, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Repeat")
+                }
+
                 if (sch.status == ScheduleStatus.ACTIVE && !isDialing) {
                     TextButton(onClick = onSkipNext) {
                         Icon(Icons.Default.SkipNext, contentDescription = null, modifier = Modifier.size(16.dp))

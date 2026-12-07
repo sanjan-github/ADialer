@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,21 +21,29 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Sms
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -52,9 +61,9 @@ import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -64,22 +73,31 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.adialer.app.data.AppSettings
+import com.adialer.app.data.PresetSnippets
 import com.adialer.app.data.ScheduleEntity
 import com.adialer.app.domain.IntervalUnit
 import com.adialer.app.domain.ScheduleStatus
+import com.adialer.app.domain.ScheduleType
+import com.adialer.app.domain.SmsSegmentCalculator
 import com.adialer.app.scheduler.SaveScheduleResult
 import com.adialer.app.telephony.SimSlotInfo
+import com.adialer.app.ui.theme.adialerCardBorder
 import kotlinx.coroutines.launch
 import java.time.Instant
-import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
 private data class IntervalPreset(val label: String, val value: Int, val unit: IntervalUnit)
+private data class StartQuickOffset(val label: String, val offsetMillis: Long, val devOnly: Boolean = false)
 
 private val INTERVAL_PRESETS = listOf(
     IntervalPreset("10s", 10, IntervalUnit.SECONDS),
@@ -91,49 +109,48 @@ private val INTERVAL_PRESETS = listOf(
     IntervalPreset("1d", 1, IntervalUnit.DAYS)
 )
 
+private val START_QUICK_OFFSETS = listOf(
+    StartQuickOffset("+10s", 10_000L, devOnly = true),
+    StartQuickOffset("+1m", 60_000L),
+    StartQuickOffset("+5m", 300_000L),
+    StartQuickOffset("+15m", 900_000L),
+    StartQuickOffset("+1h", 3_600_000L)
+)
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ScheduleEditorSheet(
+    initialDraft: ScheduleDraft,
     editingSchedule: ScheduleEntity?,
-    initialTestIn10s: Boolean,
+    settings: AppSettings,
     availableSims: List<SimSlotInfo>,
     isSaving: Boolean,
     onDismiss: () -> Unit,
     onResolveContactUri: suspend (android.net.Uri) -> Pair<String?, String?>,
-    onSave: suspend (
-        editingId: Long?,
-        contactName: String?,
-        phoneRaw: String,
-        requestedStartAtMillis: Long,
-        totalCalls: Int,
-        intervalMillis: Long,
-        stopIfAnswered: Boolean,
-        simSlotIndex: Int?,
-        subscriptionId: Int?,
-        chimeEnabled: Boolean,
-        speakerphoneEnabled: Boolean,
-        cancelShieldSeconds: Int
-    ) -> SaveScheduleResult
+    onSaveSnippet: (String) -> Unit,
+    onOpenReadiness: () -> Unit,
+    onSave: suspend (ScheduleDraft) -> SaveScheduleResult
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
     val zone = ZoneId.systemDefault()
-    val initialDateTime = remember(editingSchedule) {
-        val baseMillis = editingSchedule?.nextTriggerAtMillis
-            ?: editingSchedule?.startAtMillis
-            ?: (System.currentTimeMillis() + 2L * 60_000L)
-        ZonedDateTime.ofInstant(Instant.ofEpochMilli(baseMillis), zone)
+
+    val isEditing = editingSchedule != null
+
+    val initialDateTime = remember(initialDraft) {
+        ZonedDateTime.ofInstant(Instant.ofEpochMilli(initialDraft.startAtMillis), zone)
     }
 
-    var contactName by remember(editingSchedule) { mutableStateOf(editingSchedule?.contactName.orEmpty()) }
-    var phoneRaw by remember(editingSchedule) { mutableStateOf(editingSchedule?.phoneNumberRaw.orEmpty()) }
-    var testIn10sMode by remember(editingSchedule, initialTestIn10s) {
-        mutableStateOf(editingSchedule == null && initialTestIn10s)
-    }
-    var selectedDate by remember(editingSchedule) { mutableStateOf(initialDateTime.toLocalDate()) }
-    var selectedTime by remember(editingSchedule) {
+    var taskType by remember(initialDraft) { mutableStateOf(initialDraft.taskType) }
+    var contactName by remember(initialDraft) { mutableStateOf(initialDraft.contactName.orEmpty()) }
+    var phoneRaw by remember(initialDraft) { mutableStateOf(initialDraft.phoneRaw) }
+    var messageBody by remember(initialDraft) { mutableStateOf(initialDraft.messageBody) }
+    var quickOffsetMillis by remember(initialDraft) { mutableStateOf(initialDraft.quickOffsetMillis) }
+    var isTestMode by remember(initialDraft) { mutableStateOf(initialDraft.isTest && settings.developerMode && !isEditing) }
+    var selectedDate by remember(initialDraft) { mutableStateOf(initialDateTime.toLocalDate()) }
+    var selectedTime by remember(initialDraft) {
         mutableStateOf(LocalTime.of(initialDateTime.hour, initialDateTime.minute))
     }
 
@@ -143,42 +160,49 @@ fun ScheduleEditorSheet(
         1
     }
 
-    var callCountText by remember(editingSchedule, initialTestIn10s) {
-        val defaultN = when {
-            editingSchedule != null -> editingSchedule.totalCalls
-            initialTestIn10s -> 1
-            else -> 3
-        }
-        mutableStateOf(defaultN.toString())
-    }
-
-    val (initVal, initUnit) = remember(editingSchedule) {
-        decomposeInterval(editingSchedule?.intervalMillis ?: 60_000L)
-    }
-    var intervalValueText by remember(editingSchedule) { mutableStateOf(initVal.toString()) }
-    var intervalUnit by remember(editingSchedule) { mutableStateOf(initUnit) }
-    var stopIfAnswered by remember(editingSchedule) {
-        mutableStateOf(editingSchedule?.stopIfAnswered ?: true)
-    }
-    var selectedSimSlot by remember(editingSchedule) {
-        mutableStateOf(editingSchedule?.simSlotIndex)
-    }
-    var selectedSubId by remember(editingSchedule) {
-        mutableStateOf(editingSchedule?.subscriptionId)
-    }
-    var chimeEnabled by remember(editingSchedule) {
-        mutableStateOf(editingSchedule?.chimeEnabled ?: true)
-    }
-    var speakerphoneEnabled by remember(editingSchedule) {
-        mutableStateOf(editingSchedule?.speakerphoneEnabled ?: false)
-    }
-    var cancelShieldEnabled by remember(editingSchedule) {
-        mutableStateOf((editingSchedule?.cancelShieldSeconds ?: 3) > 0)
-    }
+    var countText by remember(initialDraft) { mutableStateOf(initialDraft.totalCount.toString()) }
+    var intervalValueText by remember(initialDraft) { mutableStateOf(initialDraft.intervalValue.toString()) }
+    var intervalUnit by remember(initialDraft) { mutableStateOf(initialDraft.intervalUnit) }
+    var stopIfAnswered by remember(initialDraft) { mutableStateOf(initialDraft.stopIfAnswered) }
+    var selectedSimSlot by remember(initialDraft) { mutableStateOf(initialDraft.simSlotIndex) }
+    var selectedSubId by remember(initialDraft) { mutableStateOf(initialDraft.subscriptionId) }
+    var chimeEnabled by remember(initialDraft) { mutableStateOf(initialDraft.chimeEnabled) }
+    var speakerphoneEnabled by remember(initialDraft) { mutableStateOf(initialDraft.speakerphoneEnabled) }
+    var cancelShieldSeconds by remember(initialDraft) { mutableIntStateOf(initialDraft.cancelShieldSeconds) }
 
     var errorText by remember { mutableStateOf<String?>(null) }
     var showDatePicker by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
+    var showSmsRestrictedGuide by remember { mutableStateOf(false) }
+
+    var hasSmsPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) ==
+                PackageManager.PERMISSION_GRANTED
+        )
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasSmsPermission = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.SEND_SMS
+                ) == PackageManager.PERMISSION_GRANTED
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val smsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasSmsPermission = granted
+        if (!granted && ReadinessHelper.shouldGuideToRestrictedSettings(context, Manifest.permission.SEND_SMS)) {
+            showSmsRestrictedGuide = true
+        }
+    }
 
     val contactPickLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -208,8 +232,38 @@ fun ScheduleEditorSheet(
                 Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI)
             )
         } else {
-            errorText = "Contacts permission denied — type the phone number manually"
+            errorText = "Contacts permission denied — enter the number manually"
         }
+    }
+
+    if (showSmsRestrictedGuide) {
+        AlertDialog(
+            onDismissRequest = { showSmsRestrictedGuide = false },
+            title = { Text("Enable SMS in App Info") },
+            text = {
+                Text(
+                    "Android blocks sideloaded apps from granting Send SMS directly from the popup.\n\n" +
+                        "1. Tap 'Open App Info'\n" +
+                        "2. Tap the top-right ⋮ menu -> 'Allow restricted settings'\n" +
+                        "3. Open Permissions -> SMS -> Allow."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showSmsRestrictedGuide = false
+                        ReadinessHelper.openAppDetailsSettings(context)
+                    }
+                ) {
+                    Text("Open App Info")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSmsRestrictedGuide = false }) {
+                    Text("Later")
+                }
+            }
+        )
     }
 
     ModalBottomSheet(
@@ -225,63 +279,149 @@ fun ScheduleEditorSheet(
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            val noun = if (taskType == ScheduleType.SMS) "Message" else "Call"
             Text(
-                text = if (editingSchedule == null) "Schedule Recurring Call" else "Edit Schedule",
+                text = when {
+                    isEditing -> "Edit $noun Schedule"
+                    isTestMode -> "Quick 10s $noun Test"
+                    else -> "Schedule $noun"
+                },
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )
 
-            // Quick Test in 10s Banner
-            Card(
-                onClick = {
-                    val next = !testIn10sMode
-                    testIn10sMode = next
-                    if (next) {
-                        callCountText = minCount.toString()
-                    }
-                },
-                colors = CardDefaults.cardColors(
-                    containerColor = if (testIn10sMode) {
-                        MaterialTheme.colorScheme.tertiaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHigh
-                    }
-                )
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+            // Call | Message Mode Switch (locked when editing an existing task)
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                SegmentedButton(
+                    selected = taskType == ScheduleType.CALL,
+                    enabled = !isEditing,
+                    onClick = {
+                        taskType = ScheduleType.CALL
+                        errorText = null
+                    },
+                    shape = SegmentedButtonDefaults.itemShape(0, 2),
+                    icon = { Icon(Icons.Default.Call, contentDescription = null, modifier = Modifier.size(16.dp)) }
                 ) {
-                    Icon(Icons.Default.Bolt, contentDescription = null)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Test in 10s (Quick Check)",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = if (testIn10sMode) {
-                                "Places a real carrier call 10 seconds after Save (default N=$minCount)."
-                            } else {
-                                "Tap to fire a real call 10s after saving."
-                            },
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                    Switch(
-                        checked = testIn10sMode,
-                        onCheckedChange = {
-                            testIn10sMode = it
-                            if (it) callCountText = minCount.toString()
-                        }
-                    )
+                    Text("Call")
+                }
+                SegmentedButton(
+                    selected = taskType == ScheduleType.SMS,
+                    enabled = !isEditing,
+                    onClick = {
+                        taskType = ScheduleType.SMS
+                        errorText = null
+                    },
+                    shape = SegmentedButtonDefaults.itemShape(1, 2),
+                    icon = { Icon(Icons.Default.Sms, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                ) {
+                    Text("Message")
                 }
             }
 
-            // Contact Phone + Name
+            // Inline SMS Permission Guard
+            if (taskType == ScheduleType.SMS && !hasSmsPermission) {
+                Card(
+                    border = adialerCardBorder(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Send SMS permission needed",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            Text(
+                                text = "Grant SMS access so scheduled messages dispatch automatically.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = { smsPermissionLauncher.launch(Manifest.permission.SEND_SMS) }
+                        ) {
+                            Text("Allow")
+                        }
+                    }
+                }
+            }
+
+            // Developer-only 10s Test toggle
+            if (settings.developerMode && !isEditing) {
+                Card(
+                    onClick = {
+                        val next = !isTestMode
+                        isTestMode = next
+                        if (next) {
+                            quickOffsetMillis = 10_000L
+                            countText = minCount.toString()
+                        } else if (quickOffsetMillis == 10_000L) {
+                            quickOffsetMillis = null
+                        }
+                    },
+                    border = adialerCardBorder(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (isTestMode) {
+                            MaterialTheme.colorScheme.tertiaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        }
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Default.Bolt, contentDescription = null)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Developer Quick Test (10s)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = if (isTestMode) {
+                                    "Fires 10s after Save and tags entry as a Developer test."
+                                } else {
+                                    "Toggle to run an isolated 10s test."
+                                },
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        Switch(
+                            checked = isTestMode,
+                            onCheckedChange = { checked ->
+                                isTestMode = checked
+                                if (checked) {
+                                    quickOffsetMillis = 10_000L
+                                    countText = minCount.toString()
+                                } else if (quickOffsetMillis == 10_000L) {
+                                    quickOffsetMillis = null
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+
+            // Phone + Contact Picker
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -329,8 +469,105 @@ fun ScheduleEditorSheet(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            // Date & Time Pickers
-            if (!testIn10sMode) {
+            // Message Body + Segment Counter + Quick Snippets (SMS mode)
+            if (taskType == ScheduleType.SMS) {
+                val segmentInfo = remember(messageBody) { SmsSegmentCalculator.analyze(messageBody) }
+                OutlinedTextField(
+                    value = messageBody,
+                    onValueChange = {
+                        messageBody = it.take(1600)
+                        errorText = null
+                    },
+                    label = { Text("Message Text *") },
+                    placeholder = { Text("Write the SMS message to send automatically...") },
+                    minLines = 3,
+                    maxLines = 5,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val encodingTag = if (segmentInfo.isUnicode) "Unicode" else "Standard"
+                    val segWord = if (segmentInfo.segmentCount == 1) "part" else "parts"
+                    Text(
+                        text = "${segmentInfo.characterCount} chars • ${segmentInfo.segmentCount} $segWord (${segmentInfo.remainingInCurrentSegment} left, $encodingTag)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    val trimmedBody = messageBody.trim()
+                    val alreadySaved = trimmedBody.isNotEmpty() &&
+                        (settings.customSnippets.contains(trimmedBody) || PresetSnippets.defaults.contains(trimmedBody))
+                    if (trimmedBody.isNotEmpty() && !alreadySaved) {
+                        AssistChip(
+                            onClick = { onSaveSnippet(trimmedBody) },
+                            leadingIcon = {
+                                Icon(Icons.Default.BookmarkAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                            },
+                            label = { Text("Save snippet") }
+                        )
+                    }
+                }
+
+                val allSnippets = remember(settings.customSnippets) {
+                    (settings.customSnippets + PresetSnippets.defaults).distinct()
+                }
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(vertical = 2.dp)
+                ) {
+                    items(allSnippets) { snippet ->
+                        FilterChip(
+                            selected = messageBody.trim() == snippet,
+                            onClick = {
+                                messageBody = snippet
+                                errorText = null
+                            },
+                            label = {
+                                Text(
+                                    text = snippet,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        )
+                    }
+                }
+            }
+
+            // Start Time & Quick Offset Chips
+            if (!isTestMode) {
+                Text(
+                    text = "Start Time",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                if (!isEditing) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        START_QUICK_OFFSETS
+                            .filter { !it.devOnly || settings.developerMode }
+                            .forEach { preset ->
+                                FilterChip(
+                                    selected = quickOffsetMillis == preset.offsetMillis,
+                                    onClick = {
+                                        quickOffsetMillis = preset.offsetMillis
+                                        val preview = ZonedDateTime.ofInstant(
+                                            Instant.ofEpochMilli(System.currentTimeMillis() + preset.offsetMillis),
+                                            zone
+                                        )
+                                        selectedDate = preview.toLocalDate()
+                                        selectedTime = LocalTime.of(preview.hour, preview.minute)
+                                        errorText = null
+                                    },
+                                    label = { Text(preset.label) }
+                                )
+                            }
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -358,9 +595,10 @@ fun ScheduleEditorSheet(
                 }
             }
 
-            // Call Count N
+            // Count N
             Text(
-                text = "Number of Calls (N)" + if (minCount > 1) " — min $minCount" else "",
+                text = (if (taskType == ScheduleType.SMS) "Number of Messages" else "Number of Calls") +
+                    if (minCount > 1) " — min $minCount" else "",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold
             )
@@ -370,9 +608,9 @@ fun ScheduleEditorSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 OutlinedTextField(
-                    value = callCountText,
+                    value = countText,
                     onValueChange = { txt ->
-                        callCountText = txt.filter { it.isDigit() }.take(3)
+                        countText = txt.filter { it.isDigit() }.take(3)
                         errorText = null
                     },
                     label = { Text("Count") },
@@ -382,8 +620,8 @@ fun ScheduleEditorSheet(
                 )
                 listOf(1, 3, 5, 10).filter { it >= minCount }.forEach { presetCount ->
                     FilterChip(
-                        selected = callCountText.toIntOrNull() == presetCount,
-                        onClick = { callCountText = presetCount.toString() },
+                        selected = countText.toIntOrNull() == presetCount,
+                        onClick = { countText = presetCount.toString() },
                         label = { Text("${presetCount}x") }
                     )
                 }
@@ -391,7 +629,7 @@ fun ScheduleEditorSheet(
 
             // Interval Configuration
             Text(
-                text = "Interval Between Calls",
+                text = if (taskType == ScheduleType.SMS) "Interval Between Messages" else "Interval Between Calls",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold
             )
@@ -441,40 +679,10 @@ fun ScheduleEditorSheet(
                 }
             }
 
-            // Hybrid Stop Policy
-            Text(
-                text = "Recurring Call Rule",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold
-            )
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                SegmentedButton(
-                    selected = stopIfAnswered,
-                    onClick = { stopIfAnswered = true },
-                    shape = SegmentedButtonDefaults.itemShape(0, 2)
-                ) {
-                    Text("Stop if answered")
-                }
-                SegmentedButton(
-                    selected = !stopIfAnswered,
-                    onClick = { stopIfAnswered = false },
-                    shape = SegmentedButtonDefaults.itemShape(1, 2)
-                ) {
-                    Text("Always call N")
-                }
-            }
-            if (stopIfAnswered) {
-                Text(
-                    text = "Uses post-call CallLog duration (>0s). Note: carrier voicemail greetings >0s can count as answered.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            // Dual SIM Picker
+            // Dual SIM Picker (applies to both Call and SMS)
             if (availableSims.isNotEmpty()) {
                 Text(
-                    text = "Calling SIM",
+                    text = if (taskType == ScheduleType.SMS) "Sending SIM" else "Calling SIM",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -500,25 +708,86 @@ fun ScheduleEditorSheet(
                 }
             }
 
-            // Behavior Toggles
-            ToggleRow(
-                title = "3-second Cancel Shield",
-                subtitle = "Shows a 3s countdown over lockscreen before dialing",
-                checked = cancelShieldEnabled,
-                onCheckedChange = { cancelShieldEnabled = it }
-            )
-            ToggleRow(
-                title = "Pre-call alert chime & vibration",
-                subtitle = "Warns you right before the call goes out",
-                checked = chimeEnabled,
-                onCheckedChange = { chimeEnabled = it }
-            )
-            ToggleRow(
-                title = "Speakerphone (best effort)",
-                subtitle = "Requests speakerphone when call connects (OEM dependent)",
-                checked = speakerphoneEnabled,
-                onCheckedChange = { speakerphoneEnabled = it }
-            )
+            // Call-specific Controls
+            if (taskType == ScheduleType.CALL) {
+                Text(
+                    text = "Recurring Call Rule",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    SegmentedButton(
+                        selected = stopIfAnswered,
+                        onClick = { stopIfAnswered = true },
+                        shape = SegmentedButtonDefaults.itemShape(0, 2)
+                    ) {
+                        Text("Stop if answered")
+                    }
+                    SegmentedButton(
+                        selected = !stopIfAnswered,
+                        onClick = { stopIfAnswered = false },
+                        shape = SegmentedButtonDefaults.itemShape(1, 2)
+                    ) {
+                        Text("Always call N")
+                    }
+                }
+                if (stopIfAnswered) {
+                    Text(
+                        text = "Uses post-call CallLog duration (>0s). Carrier voicemail greetings may count as answered.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Text(
+                    text = "Cancel Shield Countdown",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                val shieldChoices = listOf(0 to "Instant", 3 to "3 sec", 5 to "5 sec")
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    shieldChoices.forEachIndexed { idx, (sec, label) ->
+                        SegmentedButton(
+                            selected = cancelShieldSeconds == sec,
+                            onClick = { cancelShieldSeconds = sec },
+                            shape = SegmentedButtonDefaults.itemShape(idx, shieldChoices.size)
+                        ) {
+                            Text(label)
+                        }
+                    }
+                }
+
+                ToggleRow(
+                    title = "Pre-call alert chime & vibration",
+                    subtitle = "Warns you right before the call goes out",
+                    checked = chimeEnabled,
+                    onCheckedChange = { chimeEnabled = it }
+                )
+                ToggleRow(
+                    title = "Speakerphone (best effort)",
+                    subtitle = "Requests loudspeaker when the call connects",
+                    checked = speakerphoneEnabled,
+                    onCheckedChange = { speakerphoneEnabled = it }
+                )
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Messages dispatch quietly in background without waking lockscreen.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (!hasSmsPermission) {
+                        TextButton(onClick = onOpenReadiness) {
+                            Text("Readiness")
+                        }
+                    }
+                }
+            }
 
             val err = errorText
             if (err != null) {
@@ -543,39 +812,46 @@ fun ScheduleEditorSheet(
                 Button(
                     enabled = !isSaving,
                     onClick = {
-                        val n = callCountText.toIntOrNull()
-                        val intervalVal = intervalValueText.toLongOrNull()
+                        val n = countText.toIntOrNull()
+                        val intervalVal = intervalValueText.toIntOrNull()
                         if (n == null || n < minCount) {
-                            errorText = "Enter at least $minCount call(s)"
+                            errorText = "Enter at least $minCount ${noun.lowercase()}(s)"
                             return@Button
                         }
-                        if (intervalVal == null || intervalVal <= 0L) {
+                        if (intervalVal == null || intervalVal <= 0) {
                             errorText = "Enter a valid interval greater than 0"
                             return@Button
                         }
-                        val intervalMillis = intervalVal * intervalUnit.unitMillis
-                        val requestedStartAt = if (testIn10sMode) {
-                            System.currentTimeMillis() + 10_000L
-                        } else {
-                            ZonedDateTime.of(selectedDate, selectedTime, zone).toInstant().toEpochMilli()
+                        if (taskType == ScheduleType.SMS && messageBody.isBlank()) {
+                            errorText = "Enter a message to schedule"
+                            return@Button
                         }
+                        val explicitStartMillis = ZonedDateTime.of(selectedDate, selectedTime, zone)
+                            .toInstant()
+                            .toEpochMilli()
+
+                        val finalDraft = ScheduleDraft(
+                            editingScheduleId = editingSchedule?.id,
+                            taskType = taskType,
+                            contactName = contactName.takeIf { it.isNotBlank() },
+                            phoneRaw = phoneRaw,
+                            messageBody = if (taskType == ScheduleType.SMS) messageBody else "",
+                            startAtMillis = explicitStartMillis,
+                            totalCount = n,
+                            intervalValue = intervalVal,
+                            intervalUnit = intervalUnit,
+                            stopIfAnswered = if (taskType == ScheduleType.SMS) false else stopIfAnswered,
+                            simSlotIndex = selectedSimSlot,
+                            subscriptionId = selectedSubId,
+                            chimeEnabled = if (taskType == ScheduleType.SMS) false else chimeEnabled,
+                            speakerphoneEnabled = if (taskType == ScheduleType.SMS) false else speakerphoneEnabled,
+                            cancelShieldSeconds = if (taskType == ScheduleType.SMS) 0 else cancelShieldSeconds,
+                            isTest = isTestMode,
+                            quickOffsetMillis = if (!isEditing && isTestMode) 10_000L else if (!isEditing) quickOffsetMillis else null
+                        )
 
                         scope.launch {
-                            val res = onSave(
-                                editingSchedule?.id,
-                                contactName.takeIf { it.isNotBlank() },
-                                phoneRaw,
-                                requestedStartAt,
-                                n,
-                                intervalMillis,
-                                stopIfAnswered,
-                                selectedSimSlot,
-                                selectedSubId,
-                                chimeEnabled,
-                                speakerphoneEnabled,
-                                if (cancelShieldEnabled) 3 else 0
-                            )
-                            when (res) {
+                            when (val res = onSave(finalDraft)) {
                                 is SaveScheduleResult.Created,
                                 SaveScheduleResult.Updated -> onDismiss()
                                 is SaveScheduleResult.Error -> errorText = res.message
@@ -584,7 +860,14 @@ fun ScheduleEditorSheet(
                     },
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text(if (isSaving) "Saving..." else if (testIn10sMode) "Arm 10s Test" else "Save Schedule")
+                    Text(
+                        when {
+                            isSaving -> "Saving..."
+                            isTestMode -> "Arm 10s Test"
+                            isEditing -> "Save Changes"
+                            else -> "Schedule $noun"
+                        }
+                    )
                 }
             }
 
@@ -604,6 +887,7 @@ fun ScheduleEditorSheet(
                             selectedDate = Instant.ofEpochMilli(utcMillis)
                                 .atZone(ZoneId.of("UTC"))
                                 .toLocalDate()
+                            quickOffsetMillis = null
                         }
                         showDatePicker = false
                     }
@@ -630,6 +914,7 @@ fun ScheduleEditorSheet(
                 TextButton(
                     onClick = {
                         selectedTime = LocalTime.of(timePickerState.hour, timePickerState.minute)
+                        quickOffsetMillis = null
                         showTimePicker = false
                     }
                 ) { Text("OK") }
@@ -664,11 +949,4 @@ private fun ToggleRow(
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
-}
-
-private fun decomposeInterval(millis: Long): Pair<Int, IntervalUnit> = when {
-    millis >= 86_400_000L && millis % 86_400_000L == 0L -> (millis / 86_400_000L).toInt() to IntervalUnit.DAYS
-    millis >= 3_600_000L && millis % 3_600_000L == 0L -> (millis / 3_600_000L).toInt() to IntervalUnit.HOURS
-    millis >= 60_000L && millis % 60_000L == 0L -> (millis / 60_000L).toInt() to IntervalUnit.MINUTES
-    else -> (millis / 1_000L).coerceAtLeast(1L).toInt() to IntervalUnit.SECONDS
 }

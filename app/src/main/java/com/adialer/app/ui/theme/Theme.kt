@@ -41,13 +41,28 @@ private val FallbackDarkColors = darkColorScheme(
     onErrorContainer = Color(0xFFFFDAD6)
 )
 
+val LocalIsAmoled = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+@Composable
+fun adialerCardBorder(): androidx.compose.foundation.BorderStroke? =
+    if (LocalIsAmoled.current) {
+        androidx.compose.foundation.BorderStroke(
+            androidx.compose.ui.unit.Dp(1f),
+            MaterialTheme.colorScheme.outlineVariant
+        )
+    } else {
+        null
+    }
+
 @Composable
 fun ADialerTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    amoledBlack: Boolean = false,
     dynamicColor: Boolean = true,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = when {
+    val isAmoled = darkTheme && amoledBlack
+    val baseScheme = when {
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             val context = LocalContext.current
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
@@ -56,8 +71,29 @@ fun ADialerTheme(
         else -> FallbackLightColors
     }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        content = content
-    )
+    val colorScheme = if (isAmoled) {
+        baseScheme.copy(
+            background = androidx.compose.ui.graphics.Color(0xFF000000),
+            surface = androidx.compose.ui.graphics.Color(0xFF000000),
+            surfaceDim = androidx.compose.ui.graphics.Color(0xFF000000),
+            surfaceBright = androidx.compose.ui.graphics.Color(0xFF1A1A1E),
+            surfaceContainerLowest = androidx.compose.ui.graphics.Color(0xFF000000),
+            surfaceContainerLow = androidx.compose.ui.graphics.Color(0xFF0A0A0C),
+            surfaceContainer = androidx.compose.ui.graphics.Color(0xFF121215),
+            surfaceContainerHigh = androidx.compose.ui.graphics.Color(0xFF18181C),
+            surfaceContainerHighest = androidx.compose.ui.graphics.Color(0xFF202025),
+            surfaceVariant = androidx.compose.ui.graphics.Color(0xFF141418),
+            outlineVariant = androidx.compose.ui.graphics.Color(0xFF2C2C2E),
+            surfaceTint = androidx.compose.ui.graphics.Color.Unspecified
+        )
+    } else {
+        baseScheme
+    }
+
+    androidx.compose.runtime.CompositionLocalProvider(LocalIsAmoled provides isAmoled) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            content = content
+        )
+    }
 }

@@ -13,6 +13,13 @@ interface AlarmGateway {
         triggerAtMillis: Long
     ): Boolean
 
+    fun scheduleSmsDispatch(
+        scheduleId: Long,
+        attemptId: Long,
+        attemptNumber: Int,
+        triggerAtMillis: Long
+    ): Boolean
+
     fun scheduleFallbackTimeout(
         scheduleId: Long,
         attemptId: Long,
@@ -25,7 +32,8 @@ interface AlarmGateway {
 }
 
 class AndroidAlarmScheduler(
-    private val context: Context
+    private val context: Context,
+    private val smsDispatchReceiverClass: Class<*>? = null
 ) : AlarmGateway {
 
     private val alarmManager: AlarmManager?
@@ -81,6 +89,47 @@ class AndroidAlarmScheduler(
         }
     }
 
+    override fun scheduleSmsDispatch(
+        scheduleId: Long,
+        attemptId: Long,
+        attemptNumber: Int,
+        triggerAtMillis: Long
+    ): Boolean {
+        val receiverClass = smsDispatchReceiverClass ?: return false
+        val am = alarmManager ?: return false
+        if (!canScheduleExactAlarms()) return false
+
+        val showPi = PendingIntentFactory.createShowMainPendingIntent(context, scheduleId)
+        val dispatchSmsPi = PendingIntentFactory.createSmsDispatchPendingIntent(
+            context = context,
+            receiverClass = receiverClass,
+            scheduleId = scheduleId,
+            attemptId = attemptId,
+            attemptNumber = attemptNumber
+        )
+        val watchdogPi = PendingIntentFactory.createWatchdogPendingIntent(
+            context = context,
+            scheduleId = scheduleId,
+            attemptId = attemptId,
+            attemptNumber = attemptNumber
+        )
+
+        return try {
+            am.setAlarmClock(
+                AlarmManager.AlarmClockInfo(triggerAtMillis, showPi),
+                dispatchSmsPi
+            )
+            am.setExactAndAllowWhileIdle(
+                AlarmManager.RTC_WAKEUP,
+                triggerAtMillis + WATCHDOG_DELAY_MILLIS,
+                watchdogPi
+            )
+            true
+        } catch (_: SecurityException) {
+            false
+        }
+    }
+
     override fun scheduleFallbackTimeout(
         scheduleId: Long,
         attemptId: Long,
@@ -110,6 +159,12 @@ class AndroidAlarmScheduler(
         PendingIntentFactory.findExistingDispatchActivityPendingIntent(context, scheduleId)?.let { pi ->
             am.cancel(pi)
             pi.cancel()
+        }
+        smsDispatchReceiverClass?.let { receiver ->
+            PendingIntentFactory.findExistingSmsDispatchPendingIntent(context, receiver, scheduleId)?.let { pi ->
+                am.cancel(pi)
+                pi.cancel()
+            }
         }
         PendingIntentFactory.findExistingBroadcastPendingIntent(
             context = context,

@@ -63,11 +63,18 @@ object ScheduleStateMachine {
                 newCompletedCalls = schedule.completedCalls,
                 nextTriggerAtMillis = null,
                 nextAttemptNumber = null,
-                lastError = errorMessage ?: "Required phone or alarm permission missing"
+                lastError = errorMessage ?: if (schedule.taskType == ScheduleType.SMS) {
+                    "Required SMS or alarm permission missing"
+                } else {
+                    "Required phone or alarm permission missing"
+                }
             )
         }
         val newCompleted = maxOf(schedule.completedCalls, attemptNumber)
-        if (outcome == CallAttemptOutcome.ANSWERED_LIKELY && schedule.stopIfAnswered) {
+        if (schedule.taskType == ScheduleType.CALL &&
+            outcome == CallAttemptOutcome.ANSWERED_LIKELY &&
+            schedule.stopIfAnswered
+        ) {
             return ScheduleTransition(
                 nextStatus = ScheduleStatus.COMPLETED_ANSWERED,
                 newCompletedCalls = newCompleted,
@@ -113,5 +120,25 @@ object ScheduleStateMachine {
         matchedDurationSeconds == null -> CallAttemptOutcome.UNKNOWN_CALL_LOG
         matchedDurationSeconds > 0L -> CallAttemptOutcome.ANSWERED_LIKELY
         else -> CallAttemptOutcome.UNANSWERED_OR_BUSY
+    }
+
+    fun resolveOrphanedInFlightAttempt(
+        taskType: ScheduleType,
+        placedAtMillis: Long?,
+        smsSentState: String,
+        smsDeliveredState: String,
+        matchedDurationSeconds: Long?
+    ): CallAttemptOutcome {
+        if (taskType == ScheduleType.CALL) {
+            return resolveOrphanedAttemptOutcome(placedAtMillis, matchedDurationSeconds)
+        }
+        return when {
+            placedAtMillis == null -> CallAttemptOutcome.FAILED_SMS
+            smsDeliveredState.isNotEmpty() && smsDeliveredState.all { it == 'D' } ->
+                CallAttemptOutcome.SMS_DELIVERED
+            smsSentState.isNotEmpty() && smsSentState.all { it == 'S' } ->
+                CallAttemptOutcome.SMS_SENT
+            else -> CallAttemptOutcome.FAILED_SMS
+        }
     }
 }

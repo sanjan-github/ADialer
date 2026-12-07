@@ -3,6 +3,7 @@
 
     <!-- Required for scheduling and placing scheduled carrier phone calls -->
     <uses-permission android:name="android.permission.CALL_PHONE" />
+    <uses-permission android:name="android.permission.SEND_SMS" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -36,7 +37,8 @@
 
         <activity
             android:name=".ui.MainActivity"
-            android:exported="true">
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -67,6 +69,14 @@
 
         <receiver
             android:name=".scheduler.ShadeActionReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".scheduler.SmsDispatchReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".telephony.SmsReceiptReceiver"
             android:exported="false" />
 
         <receiver

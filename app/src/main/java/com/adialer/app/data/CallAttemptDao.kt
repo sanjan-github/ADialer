@@ -29,14 +29,19 @@ interface CallAttemptDao {
 
     @Query(
         """
-        SELECT ca.*, s.contactName AS contactName, s.phoneNumberNormalized AS phoneNumberNormalized
+        SELECT ca.*,
+               s.contactName AS contactName,
+               s.phoneNumberNormalized AS phoneNumberNormalized,
+               s.taskType AS taskType,
+               s.isTest AS isTest
         FROM call_attempts ca
         INNER JOIN schedules s ON ca.scheduleId = s.id
+        WHERE (:includeTests = 1 OR s.isTest = 0)
         ORDER BY ca.id DESC
         LIMIT :limit
         """
     )
-    fun observeHistoryRows(limit: Int = 200): Flow<List<AttemptHistoryRow>>
+    fun observeHistoryRows(includeTests: Boolean = false, limit: Int = 200): Flow<List<AttemptHistoryRow>>
 
     @Query(
         """
@@ -56,8 +61,60 @@ interface CallAttemptDao {
     @Query(
         """
         UPDATE call_attempts
+        SET outcome = 'SENDING',
+            placedAtMillis = :placedAtMillis,
+            smsPartCount = :partCount,
+            smsSentState = :initialState,
+            smsDeliveredState = :initialState
+        WHERE id = :attemptId AND outcome = 'PENDING'
+        """
+    )
+    suspend fun claimForSending(
+        attemptId: Long,
+        placedAtMillis: Long,
+        partCount: Int,
+        initialState: String
+    ): Int
+
+    @Query(
+        """
+        UPDATE call_attempts
+        SET smsSentState = :smsSentState,
+            smsDeliveredState = :smsDeliveredState,
+            smsSentAtMillis = :smsSentAtMillis,
+            smsDeliveredAtMillis = :smsDeliveredAtMillis
+        WHERE id = :attemptId AND outcome IN ('SENDING', 'EVALUATING', 'SMS_SENT')
+        """
+    )
+    suspend fun updateSmsPartStates(
+        attemptId: Long,
+        smsSentState: String,
+        smsDeliveredState: String,
+        smsSentAtMillis: Long?,
+        smsDeliveredAtMillis: Long?
+    ): Int
+
+    @Query(
+        """
+        UPDATE call_attempts
+        SET outcome = 'SMS_DELIVERED',
+            smsDeliveredState = :smsDeliveredState,
+            smsDeliveredAtMillis = :smsDeliveredAtMillis,
+            endedAtMillis = COALESCE(endedAtMillis, :smsDeliveredAtMillis)
+        WHERE id = :attemptId AND outcome = 'SMS_SENT'
+        """
+    )
+    suspend fun upgradeSmsToDelivered(
+        attemptId: Long,
+        smsDeliveredState: String,
+        smsDeliveredAtMillis: Long
+    ): Int
+
+    @Query(
+        """
+        UPDATE call_attempts
         SET outcome = 'EVALUATING'
-        WHERE id = :attemptId AND outcome = 'DIALING'
+        WHERE id = :attemptId AND outcome IN ('DIALING', 'SENDING')
         """
     )
     suspend fun claimForEvaluation(attemptId: Long): Int
@@ -131,10 +188,23 @@ interface CallAttemptDao {
         """
         SELECT ca.* FROM call_attempts ca
         INNER JOIN schedules s ON ca.scheduleId = s.id
-        WHERE s.status = 'ACTIVE' AND ca.outcome IN ('DIALING', 'EVALUATING')
+        WHERE s.status = 'ACTIVE' AND ca.outcome IN ('DIALING', 'SENDING', 'EVALUATING')
         """
     )
-    suspend fun getOrphanedDialingOrEvaluatingAttempts(): List<CallAttemptEntity>
+    suspend fun getOrphanedInFlightAttempts(): List<CallAttemptEntity>
+
+    suspend fun getOrphanedDialingOrEvaluatingAttempts(): List<CallAttemptEntity> =
+        getOrphanedInFlightAttempts()
+
+    @Query(
+        """
+        SELECT EXISTS(
+            SELECT 1 FROM call_attempts
+            WHERE scheduleId = :scheduleId AND outcome IN ('DIALING', 'SENDING', 'EVALUATING')
+        )
+        """
+    )
+    suspend fun hasInFlightAttempt(scheduleId: Long): Boolean
 
     @Query("SELECT * FROM call_attempts WHERE outcome = 'DIALING' ORDER BY id DESC LIMIT 1")
     suspend fun getLatestDialingAttempt(): CallAttemptEntity?

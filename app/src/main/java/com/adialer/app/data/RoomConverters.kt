@@ -3,8 +3,16 @@ package com.adialer.app.data
 import androidx.room.TypeConverter
 import com.adialer.app.domain.CallAttemptOutcome
 import com.adialer.app.domain.ScheduleStatus
+import com.adialer.app.domain.ScheduleType
 
 class RoomConverters {
+    @TypeConverter
+    fun fromScheduleType(type: ScheduleType): String = type.name
+
+    @TypeConverter
+    fun toScheduleType(value: String): ScheduleType =
+        ScheduleType.entries.firstOrNull { it.name == value } ?: ScheduleType.CALL
+
     @TypeConverter
     fun fromScheduleStatus(status: ScheduleStatus): String = status.name
 

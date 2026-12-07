@@ -49,19 +49,19 @@ class PhoneStateFallbackReceiver : BroadcastReceiver() {
                         is CallLogPollResult.Matched -> {
                             val d = pollResult.entry.durationSeconds
                             val o = if (d > 0L) CallAttemptOutcome.ANSWERED_LIKELY else CallAttemptOutcome.UNANSWERED_OR_BUSY
-                            Quad(o, d, pollResult.entry.id, "Evaluated by PHONE_STATE fallback")
+                            Quad(o, d, pollResult.entry.id, "Evaluated by phone state fallback")
                         }
                         CallLogPollResult.NotFound -> Quad(
                             CallAttemptOutcome.UNKNOWN_CALL_LOG,
                             null,
                             null,
-                            "Fallback CallLog unmatched"
+                            "No matching recent call found"
                         )
                         CallLogPollResult.PermissionMissing -> Quad(
                             CallAttemptOutcome.UNKNOWN_CALL_LOG,
                             null,
                             null,
-                            "READ_CALL_LOG permission missing (fallback)"
+                            "Call log permission missing"
                         )
                     }
                     container.scheduleEngine.finishEvaluationAndAdvance(

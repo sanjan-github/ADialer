@@ -1,5 +1,10 @@
 package com.adialer.app.domain
 
+enum class ScheduleType {
+    CALL,
+    SMS
+}
+
 enum class ScheduleStatus {
     ACTIVE,
     PAUSED,
@@ -15,29 +20,40 @@ enum class ScheduleStatus {
 enum class CallAttemptOutcome {
     PENDING,
     DIALING,
+    SENDING,
     EVALUATING,
     ANSWERED_LIKELY,
     UNANSWERED_OR_BUSY,
     UNKNOWN_CALL_LOG,
+    SMS_SENT,
+    SMS_DELIVERED,
     SKIPPED,
     CANCELLED_BY_USER,
     FAILED_BUSY_LINE,
     FAILED_TELECOM,
+    FAILED_SMS,
     FAILED_PERMISSION;
 
     val isTerminal: Boolean
-        get() = this != PENDING && this != DIALING && this != EVALUATING
+        get() = this != PENDING &&
+            this != DIALING &&
+            this != SENDING &&
+            this != EVALUATING
 
     val consumesAttemptSlot: Boolean
         get() = when (this) {
             ANSWERED_LIKELY,
             UNANSWERED_OR_BUSY,
             UNKNOWN_CALL_LOG,
+            SMS_SENT,
+            SMS_DELIVERED,
             SKIPPED,
             FAILED_TELECOM,
+            FAILED_SMS,
             FAILED_BUSY_LINE -> true
             PENDING,
             DIALING,
+            SENDING,
             EVALUATING,
             CANCELLED_BY_USER,
             FAILED_PERMISSION -> false
@@ -60,7 +76,8 @@ data class ScheduleSnapshot(
     val completedCalls: Int,
     val intervalMillis: Long,
     val stopIfAnswered: Boolean,
-    val status: ScheduleStatus
+    val status: ScheduleStatus,
+    val taskType: ScheduleType = ScheduleType.CALL
 )
 
 data class CallAttemptSnapshot(

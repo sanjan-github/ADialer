@@ -12,10 +12,12 @@ import com.adialer.app.domain.BusyLineDecision
 import com.adialer.app.domain.CallAttemptOutcome
 import com.adialer.app.domain.Clock
 import com.adialer.app.domain.IntervalPolicy
+import com.adialer.app.domain.OutcomeDisplayFormatter
 import com.adialer.app.domain.PhoneValidator
 import com.adialer.app.domain.RebootAction
 import com.adialer.app.domain.ScheduleStateMachine
 import com.adialer.app.domain.ScheduleStatus
+import com.adialer.app.domain.ScheduleType
 import com.adialer.app.domain.StartTimeValidation
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -36,7 +38,10 @@ data class CreateScheduleRequest(
     val subscriptionId: Int?,
     val chimeEnabled: Boolean,
     val speakerphoneEnabled: Boolean,
-    val cancelShieldSeconds: Int
+    val cancelShieldSeconds: Int,
+    val taskType: ScheduleType = ScheduleType.CALL,
+    val messageBody: String? = null,
+    val isTest: Boolean = false
 )
 
 sealed interface SaveScheduleResult {
@@ -85,30 +90,38 @@ class ScheduleEngine(
             is StartTimeValidation.Invalid -> return SaveScheduleResult.Error(startValidation.reason)
         }
         if (request.totalCalls < 1 || request.intervalMillis <= 0L) {
-            return SaveScheduleResult.Error("Call count and interval must be positive")
+            return SaveScheduleResult.Error("Count and interval must be positive")
+        }
+        val cleanBody = request.messageBody?.trim()?.takeIf { it.isNotEmpty() }
+        if (request.taskType == ScheduleType.SMS && cleanBody == null) {
+            return SaveScheduleResult.Error("Message text cannot be empty")
         }
 
         val hasExactAlarm = alarmGateway.canScheduleExactAlarms()
         val initialStatus = if (hasExactAlarm) ScheduleStatus.ACTIVE else ScheduleStatus.ATTENTION_NEEDED
         val lastError = if (hasExactAlarm) null else "Grant Exact Alarm permission in Device Readiness"
         val zoneId = clock.defaultZoneId().id
+        val isSms = request.taskType == ScheduleType.SMS
 
         val entity = ScheduleEntity(
+            taskType = request.taskType,
             contactName = request.contactName?.trim()?.takeIf { it.isNotEmpty() },
             phoneNumberRaw = request.phoneRaw,
             phoneNumberNormalized = request.phoneNormalized,
+            messageBody = if (isSms) cleanBody else null,
             startAtMillis = triggerAt,
             nextTriggerAtMillis = if (hasExactAlarm) triggerAt else null,
             zoneId = zoneId,
             totalCalls = request.totalCalls,
             completedCalls = 0,
             intervalMillis = request.intervalMillis,
-            stopIfAnswered = request.stopIfAnswered,
+            stopIfAnswered = if (isSms) false else request.stopIfAnswered,
             simSlotIndex = request.simSlotIndex,
             subscriptionId = request.subscriptionId,
-            chimeEnabled = request.chimeEnabled,
-            speakerphoneEnabled = request.speakerphoneEnabled,
-            cancelShieldSeconds = request.cancelShieldSeconds,
+            chimeEnabled = if (isSms) false else request.chimeEnabled,
+            speakerphoneEnabled = if (isSms) false else request.speakerphoneEnabled,
+            cancelShieldSeconds = if (isSms) 0 else request.cancelShieldSeconds,
+            isTest = request.isTest,
             status = initialStatus,
             lastError = lastError,
             createdAtMillis = now,
@@ -130,8 +143,8 @@ class ScheduleEngine(
                     timestampMillis = now,
                     scheduleId = id,
                     attemptNumber = 1,
-                    category = "SCHEDULE",
-                    message = "Created schedule (${PhoneValidator.maskPhoneNumber(request.phoneNormalized)}, N=${request.totalCalls})"
+                    category = if (isSms) "SMS" else "SCHEDULE",
+                    message = "Created ${if (isSms) "message" else "call"} schedule (${PhoneValidator.maskPhoneNumber(request.phoneNormalized)}, count=${request.totalCalls})"
                 )
             )
             id to attId
@@ -139,7 +152,7 @@ class ScheduleEngine(
 
         val saved = entity.copy(id = scheduleId)
         if (hasExactAlarm) {
-            val armed = alarmGateway.scheduleDispatch(scheduleId, attemptId, 1, triggerAt)
+            val armed = armScheduleDispatch(saved, attemptId, 1, triggerAt)
             if (armed) {
                 notificationGateway.showCountdown(saved, 1)
                 return SaveScheduleResult.Created(scheduleId, needsExactAlarmGrant = false)
@@ -150,7 +163,7 @@ class ScheduleEngine(
             notificationGateway.showAttentionAlert(
                 scheduleId,
                 "Exact Alarm Permission Needed",
-                "Open Device Readiness to grant Alarms & reminders so scheduled calls fire on time."
+                "Open Device Readiness to grant Alarms & reminders so scheduled tasks fire on time."
             )
             return SaveScheduleResult.Created(scheduleId, needsExactAlarmGrant = true)
         }
@@ -160,13 +173,21 @@ class ScheduleEngine(
         val now = clock.nowMillis()
         val existing = scheduleDao.getById(scheduleId)
             ?: return SaveScheduleResult.Error("Schedule no longer exists")
+        if (attemptDao.hasInFlightAttempt(scheduleId)) {
+            return SaveScheduleResult.Error("Cannot edit while an attempt is currently in progress")
+        }
         val latest = attemptDao.getLatestForSchedule(scheduleId)
-        if (latest != null && (latest.outcome == CallAttemptOutcome.DIALING || latest.outcome == CallAttemptOutcome.EVALUATING)) {
-            return SaveScheduleResult.Error("Cannot edit while a call is currently dialing or evaluating")
+        if (latest != null && !latest.outcome.isTerminal && latest.outcome != CallAttemptOutcome.PENDING) {
+            return SaveScheduleResult.Error("Cannot edit while an attempt is currently in progress")
+        }
+        val isSms = existing.taskType == ScheduleType.SMS
+        val cleanBody = request.messageBody?.trim()?.takeIf { it.isNotEmpty() }
+        if (isSms && cleanBody == null) {
+            return SaveScheduleResult.Error("Message text cannot be empty")
         }
         val minCount = if (existing.status == ScheduleStatus.ACTIVE) existing.completedCalls + 1 else 1
         if (request.totalCalls < minCount) {
-            return SaveScheduleResult.Error("Total calls must be at least $minCount")
+            return SaveScheduleResult.Error("Total attempts must be at least $minCount")
         }
         val startValidation = IntervalPolicy.validateStartTime(request.requestedStartAtMillis, now)
         val triggerAt = when (startValidation) {
@@ -180,16 +201,17 @@ class ScheduleEngine(
             contactName = request.contactName?.trim()?.takeIf { it.isNotEmpty() },
             phoneNumberRaw = request.phoneRaw,
             phoneNumberNormalized = request.phoneNormalized,
+            messageBody = if (isSms) cleanBody else null,
             startAtMillis = triggerAt,
             nextTriggerAtMillis = if (hasExactAlarm) triggerAt else null,
             totalCalls = request.totalCalls,
             intervalMillis = request.intervalMillis,
-            stopIfAnswered = request.stopIfAnswered,
+            stopIfAnswered = if (isSms) false else request.stopIfAnswered,
             simSlotIndex = request.simSlotIndex,
             subscriptionId = request.subscriptionId,
-            chimeEnabled = request.chimeEnabled,
-            speakerphoneEnabled = request.speakerphoneEnabled,
-            cancelShieldSeconds = request.cancelShieldSeconds,
+            chimeEnabled = if (isSms) false else request.chimeEnabled,
+            speakerphoneEnabled = if (isSms) false else request.speakerphoneEnabled,
+            cancelShieldSeconds = if (isSms) 0 else request.cancelShieldSeconds,
             status = if (hasExactAlarm) ScheduleStatus.ACTIVE else ScheduleStatus.ATTENTION_NEEDED,
             lastError = if (hasExactAlarm) null else "Exact Alarm permission required",
             updatedAtMillis = now
@@ -231,7 +253,7 @@ class ScheduleEngine(
             aid
         }
 
-        if (hasExactAlarm && alarmGateway.scheduleDispatch(scheduleId, attemptId, nextAttemptNumber, triggerAt)) {
+        if (hasExactAlarm && armScheduleDispatch(updated, attemptId, nextAttemptNumber, triggerAt)) {
             notificationGateway.showCountdown(updated, nextAttemptNumber)
         } else {
             notificationGateway.cancelCountdown(scheduleId)
@@ -307,13 +329,20 @@ class ScheduleEngine(
             nextSch to aid
         }
 
-        val armed = alarmGateway.scheduleDispatch(scheduleId, attemptId, nextAttemptNumber, desiredTrigger)
+        val armed = armScheduleDispatch(updatedSchedule, attemptId, nextAttemptNumber, desiredTrigger)
         if (armed) {
             notificationGateway.showCountdown(updatedSchedule, nextAttemptNumber)
         } else {
             markPermissionNeeded(scheduleId, attemptId, "Exact Alarm permission revoked during resume")
         }
         return armed
+    }
+
+    suspend fun cancelActiveTestSchedules() {
+        val activeTests = scheduleDao.getNonTerminalTestSchedules()
+        for (schedule in activeTests) {
+            stopSequence(schedule.id, "Test schedule stopped (Developer Mode disabled)")
+        }
     }
 
     suspend fun stopSequence(scheduleId: Long, reason: String = "Stopped by user") {
@@ -399,13 +428,14 @@ class ScheduleEngine(
             )
             if (updatedCount != 1) return@runInTransaction
 
+            val statusLabel = OutcomeDisplayFormatter.formatScheduleStatusLabel(transition.nextStatus, schedule.taskType)
             logDao.appendAndTrim(
                 DiagnosticLogEntity(
                     timestampMillis = now,
                     scheduleId = scheduleId,
                     attemptNumber = pending.attemptNumber,
                     category = "CONTROL",
-                    message = "Attempt #${pending.attemptNumber} skipped -> status=${transition.nextStatus}"
+                    message = "Attempt #${pending.attemptNumber} skipped -> $statusLabel"
                 )
             )
 
@@ -434,7 +464,7 @@ class ScheduleEngine(
         val attId = nextAttemptIdToArm
         val attNum = nextAttemptNumberToArm
         if (sch != null && attId != null && attNum != null && sch.nextTriggerAtMillis != null) {
-            if (alarmGateway.scheduleDispatch(sch.id, attId, attNum, sch.nextTriggerAtMillis)) {
+            if (armScheduleDispatch(sch, attId, attNum, sch.nextTriggerAtMillis)) {
                 notificationGateway.showCountdown(sch, attNum)
             } else {
                 markPermissionNeeded(sch.id, attId, "Exact Alarm permission revoked")
@@ -558,7 +588,7 @@ class ScheduleEngine(
         val defSch = deferredSchedule
         val defNum = deferredAttemptNumber
         if (defSch != null && defNum != null && defSch.nextTriggerAtMillis != null) {
-            if (alarmGateway.scheduleDispatch(defSch.id, attemptId, defNum, defSch.nextTriggerAtMillis)) {
+            if (armScheduleDispatch(defSch, attemptId, defNum, defSch.nextTriggerAtMillis)) {
                 notificationGateway.showCountdown(defSch, defNum)
             } else {
                 markPermissionNeeded(defSch.id, attemptId, "Exact Alarm permission missing during busy deferral")
@@ -569,7 +599,7 @@ class ScheduleEngine(
         val nextId = nextAttemptIdToArm
         val nextNum = nextAttemptNumberToArm
         if (nextSch != null && nextId != null && nextNum != null && nextSch.nextTriggerAtMillis != null) {
-            if (alarmGateway.scheduleDispatch(nextSch.id, nextId, nextNum, nextSch.nextTriggerAtMillis)) {
+            if (armScheduleDispatch(nextSch, nextId, nextNum, nextSch.nextTriggerAtMillis)) {
                 notificationGateway.showCountdown(nextSch, nextNum)
             } else {
                 markPermissionNeeded(nextSch.id, nextId, "Exact Alarm permission missing")
@@ -636,7 +666,40 @@ class ScheduleEngine(
         notificationGateway.showAttentionAlert(scheduleId, "Schedule Paused: Permission Needed", errorMessage)
     }
 
-    suspend fun failDialingAttemptImmediately(
+    suspend fun claimForSending(scheduleId: Long, attemptId: Long, partCount: Int): Boolean {
+        val now = clock.nowMillis()
+        alarmGateway.cancelDispatchAndWatchdog(scheduleId)
+        notificationGateway.cancelWatchdogFsiAlert(scheduleId)
+        val safeParts = partCount.coerceAtLeast(1)
+        val initialState = "P".repeat(safeParts)
+        return txRunner.runInTransaction {
+            val schedule = scheduleDao.getById(scheduleId) ?: return@runInTransaction false
+            if (schedule.status != ScheduleStatus.ACTIVE || schedule.taskType != ScheduleType.SMS) {
+                return@runInTransaction false
+            }
+            val updated = attemptDao.claimForSending(
+                attemptId = attemptId,
+                placedAtMillis = now,
+                partCount = safeParts,
+                initialState = initialState
+            )
+            if (updated == 1) {
+                logDao.appendAndTrim(
+                    DiagnosticLogEntity(
+                        timestampMillis = now,
+                        scheduleId = scheduleId,
+                        category = "SMS",
+                        message = "Message attempt #$attemptId claimed for sending ($safeParts parts)"
+                    )
+                )
+                true
+            } else {
+                false
+            }
+        }
+    }
+
+    suspend fun failInFlightAttemptImmediately(
         scheduleId: Long,
         attemptId: Long,
         outcome: CallAttemptOutcome,
@@ -655,6 +718,13 @@ class ScheduleEngine(
             )
         }
     }
+
+    suspend fun failDialingAttemptImmediately(
+        scheduleId: Long,
+        attemptId: Long,
+        outcome: CallAttemptOutcome,
+        errorDetail: String
+    ) = failInFlightAttemptImmediately(scheduleId, attemptId, outcome, errorDetail)
 
     suspend fun tryClaimForEvaluation(attemptId: Long): Boolean =
         attemptDao.claimForEvaluation(attemptId) == 1
@@ -706,13 +776,15 @@ class ScheduleEngine(
             if (rowUpdated != 1) return@runInTransaction
 
             val durSuffix = durationSeconds?.let { " (${it}s)" } ?: ""
+            val outcomeLabel = OutcomeDisplayFormatter.formatOutcomeLabel(outcome, schedule.taskType)
+            val statusLabel = OutcomeDisplayFormatter.formatScheduleStatusLabel(transition.nextStatus, schedule.taskType)
             logDao.appendAndTrim(
                 DiagnosticLogEntity(
                     timestampMillis = endedAtMillis,
                     scheduleId = schedule.id,
                     attemptNumber = attempt.attemptNumber,
-                    category = "EVAL",
-                    message = "Attempt #${attempt.attemptNumber}: $outcome$durSuffix -> ${transition.nextStatus}"
+                    category = if (schedule.taskType == ScheduleType.SMS) "SMS" else "EVAL",
+                    message = "Attempt #${attempt.attemptNumber}: $outcomeLabel$durSuffix -> $statusLabel"
                 )
             )
 
@@ -744,7 +816,7 @@ class ScheduleEngine(
         val nextId = nextAttemptIdToArm
         val nextNum = nextAttemptNumberToArm
         if (nextSch != null && nextId != null && nextNum != null && nextSch.nextTriggerAtMillis != null) {
-            if (alarmGateway.scheduleDispatch(nextSch.id, nextId, nextNum, nextSch.nextTriggerAtMillis)) {
+            if (armScheduleDispatch(nextSch, nextId, nextNum, nextSch.nextTriggerAtMillis)) {
                 notificationGateway.showCountdown(nextSch, nextNum)
             } else {
                 markPermissionNeeded(nextSch.id, nextId, "Exact Alarm permission missing for next attempt")
@@ -757,26 +829,37 @@ class ScheduleEngine(
 
     suspend fun recoverAndRehydrateOnSystemEvent(
         eventName: String,
+        isProcessRestart: Boolean = true,
         callLogMatchLookup: suspend (CallAttemptEntity, ScheduleEntity) -> Pair<Long?, Long?>
     ) {
         bootMutex.withLock {
             val now = clock.nowMillis()
-            logDiagnostic(null, null, "BOOT", "Re-hydrating active schedules ($eventName)")
+            val cleanEvent = OutcomeDisplayFormatter.sanitizeDiagnosticText(eventName)
+            logDiagnostic(null, null, "BOOT", "Re-hydrating active schedules ($cleanEvent)")
 
-            // 1. Sweep orphaned DIALING / EVALUATING attempts first so claimForDialing never stalls
-            val orphans = attemptDao.getOrphanedDialingOrEvaluatingAttempts()
+            // 1. Sweep orphaned DIALING / SENDING / EVALUATING attempts safely
+            val orphans = attemptDao.getOrphanedInFlightAttempts()
             for (orphan in orphans) {
+                if (orphan.outcome == CallAttemptOutcome.SENDING && !isProcessRestart) {
+                    // Process stayed alive across time/permission event; preserve active SMS receipt window
+                    continue
+                }
                 val schedule = scheduleDao.getById(orphan.scheduleId) ?: continue
-                if (orphan.outcome == CallAttemptOutcome.DIALING) {
+                if (orphan.outcome == CallAttemptOutcome.DIALING || orphan.outcome == CallAttemptOutcome.SENDING) {
                     attemptDao.claimForEvaluation(orphan.id)
                 }
-                val (matchedId, matchedDuration) = if (orphan.placedAtMillis != null) {
+                val (matchedId, matchedDuration) = if (
+                    schedule.taskType == ScheduleType.CALL && orphan.placedAtMillis != null
+                ) {
                     callLogMatchLookup(orphan, schedule)
                 } else {
                     null to null
                 }
-                val resolvedOutcome = ScheduleStateMachine.resolveOrphanedAttemptOutcome(
+                val resolvedOutcome = ScheduleStateMachine.resolveOrphanedInFlightAttempt(
+                    taskType = schedule.taskType,
                     placedAtMillis = orphan.placedAtMillis,
+                    smsSentState = orphan.smsSentState,
+                    smsDeliveredState = orphan.smsDeliveredState,
                     matchedDurationSeconds = matchedDuration
                 )
                 finishEvaluationAndAdvance(
@@ -785,7 +868,7 @@ class ScheduleEngine(
                     endedAtMillis = now,
                     durationSeconds = matchedDuration,
                     matchedCallLogId = matchedId,
-                    errorDetail = "Recovered orphaned attempt on $eventName"
+                    errorDetail = "Recovered interrupted attempt after $cleanEvent"
                 )
             }
 
@@ -825,10 +908,10 @@ class ScheduleEngine(
                             updatedAtMillis = now
                         )
                         scheduleDao.update(updatedSch)
-                        if (alarmGateway.scheduleDispatch(schedule.id, attemptId, targetAttemptNumber, action.triggerAtMillis)) {
+                        if (armScheduleDispatch(updatedSch, attemptId, targetAttemptNumber, action.triggerAtMillis)) {
                             notificationGateway.showCountdown(updatedSch, targetAttemptNumber)
                         } else {
-                            markPermissionNeeded(schedule.id, attemptId, "Exact Alarm permission needed after $eventName")
+                            markPermissionNeeded(schedule.id, attemptId, "Exact Alarm permission needed after $cleanEvent")
                         }
                     }
 
@@ -838,6 +921,17 @@ class ScheduleEngine(
                 }
             }
         }
+    }
+
+    private fun armScheduleDispatch(
+        schedule: ScheduleEntity,
+        attemptId: Long,
+        attemptNumber: Int,
+        triggerAtMillis: Long
+    ): Boolean = if (schedule.taskType == ScheduleType.SMS) {
+        alarmGateway.scheduleSmsDispatch(schedule.id, attemptId, attemptNumber, triggerAtMillis)
+    } else {
+        alarmGateway.scheduleDispatch(schedule.id, attemptId, attemptNumber, triggerAtMillis)
     }
 
     suspend fun logDiagnostic(

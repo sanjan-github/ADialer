@@ -20,6 +20,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -30,13 +31,19 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.adialer.app.ui.theme.adialerCardBorder
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -46,10 +53,48 @@ fun ReadinessScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    var activeRuntimePermission by remember { mutableStateOf<String?>(null) }
+    var restrictedPermissionGuide by remember { mutableStateOf<String?>(null) }
+
     val runtimePermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) {
+    ) { granted ->
+        val attempted = activeRuntimePermission
+        activeRuntimePermission = null
+        if (!granted && attempted != null && ReadinessHelper.shouldGuideToRestrictedSettings(context, attempted)) {
+            restrictedPermissionGuide = attempted
+        }
         onRefresh()
+    }
+
+    if (restrictedPermissionGuide != null) {
+        AlertDialog(
+            onDismissRequest = { restrictedPermissionGuide = null },
+            title = { Text("Enable in App Info") },
+            text = {
+                Text(
+                    "Android blocks sideloaded apps or permanently denied runtime permissions from the prompt.\n\n" +
+                        "1. Tap 'Open App Info'\n" +
+                        "2. Tap the top-right ⋮ menu -> 'Allow restricted settings' (if shown)\n" +
+                        "3. Open Permissions and allow it manually."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        restrictedPermissionGuide = null
+                        ReadinessHelper.openAppDetailsSettings(context)
+                    }
+                ) {
+                    Text("Open App Info")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { restrictedPermissionGuide = null }) {
+                    Text("Later")
+                }
+            }
+        )
     }
 
     val requiredItems = snapshot.items.filter { it.isRequired }
@@ -147,7 +192,7 @@ fun ReadinessScreen(
                             }
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "If 'Full-Screen Alerts' or 'Display over other apps' appears greyed out:\n" +
+                                text = "If 'Send SMS Messages', 'Full-Screen Alerts', or 'Display over other apps' appears greyed out or blocked:\n" +
                                     "1. Tap 'Open App Info' below\n" +
                                     "2. Tap the 3-dot menu (top-right corner)\n" +
                                     "3. Choose 'Allow restricted settings'\n" +
@@ -176,8 +221,10 @@ fun ReadinessScreen(
                 ReadinessCheckRow(
                     item = item,
                     onFix = {
-                        if (item.actionKind == CheckActionKind.RUNTIME_PERMISSION && item.runtimePermission != null) {
-                            runtimePermissionLauncher.launch(item.runtimePermission)
+                        val perm = item.runtimePermission
+                        if (item.actionKind == CheckActionKind.RUNTIME_PERMISSION && perm != null) {
+                            activeRuntimePermission = perm
+                            runtimePermissionLauncher.launch(perm)
                         } else {
                             ReadinessHelper.openSettingsFor(context, item.actionKind)
                         }
@@ -199,8 +246,10 @@ fun ReadinessScreen(
                 ReadinessCheckRow(
                     item = item,
                     onFix = {
-                        if (item.actionKind == CheckActionKind.RUNTIME_PERMISSION && item.runtimePermission != null) {
-                            runtimePermissionLauncher.launch(item.runtimePermission)
+                        val perm = item.runtimePermission
+                        if (item.actionKind == CheckActionKind.RUNTIME_PERMISSION && perm != null) {
+                            activeRuntimePermission = perm
+                            runtimePermissionLauncher.launch(perm)
                         } else {
                             ReadinessHelper.openSettingsFor(context, item.actionKind)
                         }
@@ -247,6 +296,7 @@ private fun ReadinessCheckRow(
     onFix: () -> Unit
 ) {
     Card(
+        border = adialerCardBorder(),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow
         )
