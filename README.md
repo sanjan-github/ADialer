@@ -61,6 +61,17 @@ Grab the latest APK directly from **[GitHub Releases](https://github.com/sanjan-
 
 ---
 
+## Zero Data Collection — Why?
+
+**ADialer does not collect, track, upload, or share any of your data.** Everything—your contacts, phone numbers, scheduled messages, and activity logs—stays strictly on your phone.
+
+- **No Internet Permission:** ADialer literally cannot connect to the internet (`android.permission.INTERNET` is not in the app). Even if it wanted to, Android blocks it from sending data anywhere.
+- **No Servers, Accounts, or Analytics:** There are no logins, no cloud sync, no ads, and no crash/usage trackers.
+- **No Cloud Backups:** Android cloud backup is disabled (`allowBackup="false"`) so your call and message schedules never leave your device.
+- **Why?** A call and SMS scheduler handles your personal contacts and private messages—you shouldn't have to trust a third-party server with them.
+
+---
+
 ## Project Architecture
 
 ```text
