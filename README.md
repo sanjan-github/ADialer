@@ -96,6 +96,9 @@ app/src/main/java/com/adialer/app/
 Requires **Android Studio** (or Android SDK Platform `37`) and **JDK 17+**.
 
 ```bash
+git clone https://github.com/sanjan-github/ADialer.git
+cd ADialer
+
 # Run JVM unit tests (36 tests)
 ./gradlew :app:testDebugUnitTest
 
