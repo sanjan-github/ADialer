@@ -12,18 +12,35 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 
 private val FallbackLightColors = lightColorScheme(
-    primary = Color(0xFF3949AB),
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFDDE1FF),
-    onPrimaryContainer = Color(0xFF001258),
-    secondary = Color(0xFF00696B),
-    onSecondary = Color.White,
-    secondaryContainer = Color(0xFF9DF0F2),
-    onSecondaryContainer = Color(0xFF002021),
-    tertiary = Color(0xFF6B538C),
-    error = Color(0xFFBA1A1A),
-    errorContainer = Color(0xFFFFDAD6),
-    onErrorContainer = Color(0xFF410002)
+    primary = Color(0xFF2B50D8),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFE0E7FF),
+    onPrimaryContainer = Color(0xFF0E1F63),
+    secondary = Color(0xFF0F6D6E),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFD6F1F1),
+    onSecondaryContainer = Color(0xFF063233),
+    tertiary = Color(0xFF5D4688),
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFECE4FA),
+    onTertiaryContainer = Color(0xFF211142),
+    background = Color(0xFFF6F7FB),
+    onBackground = Color(0xFF161B26),
+    surface = Color(0xFFF6F7FB),
+    onSurface = Color(0xFF161B26),
+    surfaceVariant = Color(0xFFE9ECF4),
+    onSurfaceVariant = Color(0xFF555E70),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFFFFFFF),
+    surfaceContainer = Color(0xFFF0F2F8),
+    surfaceContainerHigh = Color(0xFFE8ECF4),
+    surfaceContainerHighest = Color(0xFFDFE4EE),
+    outline = Color(0xFF8C95A6),
+    outlineVariant = Color(0xFFD5DBE7),
+    error = Color(0xFFB42318),
+    onError = Color(0xFFFFFFFF),
+    errorContainer = Color(0xFFFEE4E2),
+    onErrorContainer = Color(0xFF55160C)
 )
 
 private val FallbackDarkColors = darkColorScheme(
@@ -93,6 +110,8 @@ fun ADialerTheme(
     androidx.compose.runtime.CompositionLocalProvider(LocalIsAmoled provides isAmoled) {
         MaterialTheme(
             colorScheme = colorScheme,
+            typography = ADialerTypography,
+            shapes = ADialerShapes,
             content = content
         )
     }

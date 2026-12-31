@@ -20,7 +20,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
@@ -46,7 +45,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -87,7 +85,7 @@ fun SchedulesScreen(
     onOpenReadiness: () -> Unit,
     onOpenLogs: () -> Unit,
     onOpenSettings: () -> Unit,
-    onNewSchedule: (testIn10s: Boolean) -> Unit,
+    onNewSchedule: () -> Unit,
     onRepeatSchedule: (ScheduleEntity) -> Unit,
     onEditSchedule: (ScheduleWithAttempts) -> Unit,
     onTogglePauseResume: (Long, Boolean) -> Unit,
@@ -117,7 +115,6 @@ fun SchedulesScreen(
     }
 
     val readiness = uiState.readiness
-    val devMode = uiState.settings.developerMode
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -173,26 +170,11 @@ fun SchedulesScreen(
             )
         },
         floatingActionButton = {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (devMode) {
-                    FilledTonalButton(
-                        onClick = { onNewSchedule(true) },
-                        modifier = Modifier.height(52.dp)
-                    ) {
-                        Icon(Icons.Default.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Test 10s")
-                    }
-                }
-                ExtendedFloatingActionButton(
-                    onClick = { onNewSchedule(false) },
-                    icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                    text = { Text("New Task") }
-                )
-            }
+            ExtendedFloatingActionButton(
+                onClick = onNewSchedule,
+                icon = { Icon(Icons.Default.Add, contentDescription = null) },
+                text = { Text("New Task") }
+            )
         }
     ) { innerPadding ->
         Column(
@@ -210,37 +192,6 @@ fun SchedulesScreen(
                         onClick = { onSelectFilter(filter) },
                         label = { Text(filter.label) }
                     )
-                }
-            }
-
-            if (readiness != null && !readiness.allRequiredReady) {
-                Card(
-                    onClick = onOpenReadiness,
-                    border = adialerCardBorder(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.Warning,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onErrorContainer
-                        )
-                        Text(
-                            text = "Grant required calling & exact alarm permissions so tasks fire automatically when locked.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
                 }
             }
 
@@ -269,9 +220,7 @@ fun SchedulesScreen(
                     }
                     EmptyScheduleState(
                         filter = uiState.selectedFilter,
-                        developerMode = devMode,
-                        onScheduleNow = { onNewSchedule(false) },
-                        onTestIn10s = { onNewSchedule(true) }
+                        onScheduleNow = onNewSchedule
                     )
                 }
             } else {
@@ -371,9 +320,7 @@ private fun RepeatLastBanner(
 @Composable
 private fun EmptyScheduleState(
     filter: DashboardFilter,
-    developerMode: Boolean,
-    onScheduleNow: () -> Unit,
-    onTestIn10s: () -> Unit
+    onScheduleNow: () -> Unit
 ) {
     Box(
         modifier = Modifier
@@ -421,15 +368,8 @@ private fun EmptyScheduleState(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.height(16.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(onClick = onScheduleNow) {
-                        Text("Schedule Task")
-                    }
-                    if (developerMode) {
-                        OutlinedButton(onClick = onTestIn10s) {
-                            Text("Test in 10s")
-                        }
-                    }
+                Button(onClick = onScheduleNow) {
+                    Text("Schedule Task")
                 }
             }
         }

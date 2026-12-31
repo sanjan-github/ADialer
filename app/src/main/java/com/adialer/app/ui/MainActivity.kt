@@ -134,14 +134,14 @@ class MainActivity : ComponentActivity() {
                             onOpenReadiness = { navController.navigate(Routes.READINESS) },
                             onOpenLogs = { navController.navigate(Routes.LOGS) },
                             onOpenSettings = { navController.navigate(Routes.SETTINGS) },
-                            onNewSchedule = { testIn10s ->
+                            onNewSchedule = {
                                 viewModel.refreshEnvironment()
                                 editingSchedule = null
                                 editorDraft = ScheduleDraft.blank(
                                     settings = dashboardState.settings,
                                     availableSims = dashboardState.availableSims,
                                     nowMillis = System.currentTimeMillis(),
-                                    isTest = testIn10s
+                                    isTest = false
                                 )
                             },
                             onRepeatSchedule = { sourceSchedule ->
